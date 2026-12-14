@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Python（桥接/脚本）
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Node（工具链）
+node_modules/
+
+# 本地数据与密钥
+*.db
+*.sqlite
+.env
+.env.*
+!.env.example
+
+# 构建产物
+/dist/
+/build/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
