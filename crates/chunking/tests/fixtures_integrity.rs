@@ -29,7 +29,10 @@ fn every_synthetic_case_has_expected_fixture() {
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| has_extension(path, "txt"))
-        .filter_map(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .filter_map(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
         .collect();
     names.sort();
 
@@ -70,7 +73,11 @@ fn expected_fixtures_match_inputs() {
             fixture.name
         );
         for hash in &fixture.chunk_sha256 {
-            assert!(is_sha256_hex(hash), "chunk_sha256 格式错误: {}", fixture.name);
+            assert!(
+                is_sha256_hex(hash),
+                "chunk_sha256 格式错误: {}",
+                fixture.name
+            );
         }
         assert!(
             fixture.separator == "\n" || fixture.separator == "\n\n",
