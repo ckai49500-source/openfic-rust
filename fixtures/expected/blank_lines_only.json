@@ -1,0 +1,8 @@
+{
+  "name": "blank_lines_only",
+  "chunk_size": 20,
+  "chunk_overlap": 0,
+  "input_sha256": "cb81b565e0a67dbfe486f315e2eb9a32284fe16c63cfedf4d8a41dde15a7b009",
+  "chunk_sha256": [],
+  "separator": "\n\n"
+}

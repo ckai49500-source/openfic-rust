@@ -1,0 +1,11 @@
+{
+  "name": "cjk_emoji",
+  "chunk_size": 30,
+  "chunk_overlap": 5,
+  "input_sha256": "bb4a3217605e3335d8227427c28b95648663614c8cc215726b6e48149dc6e6ec",
+  "chunk_sha256": [
+    "668a237bd6bc80cda133266ecb74a5bfb95eba8a297e26610138c63cc6fab304",
+    "c0cef60d971c1922c7b8a03b6636c82e3e48c4547a75756763ed5406d71857f5"
+  ],
+  "separator": "\n\n"
+}

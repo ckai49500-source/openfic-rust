@@ -18,6 +18,9 @@ node_modules/
 .env.*
 !.env.example
 
+# 私有语料（仅本地，禁止提交；仓库内只放哈希清单）
+/fixtures/private/
+
 # 构建产物
 /dist/
 /build/

@@ -1,0 +1,138 @@
+//! OpenFic Rust sidecar 的本地 IPC 协议（v1）。
+//!
+//! 传输：stdio（首期）或 named pipe；帧格式为 4 字节大端长度前缀 + UTF-8 JSON。
+//! 约定：stdout 只承载协议数据，日志一律走 stderr。
+
+use std::io::{Read, Write};
+
+use serde::{Deserialize, Serialize};
+
+/// 协议版本；不兼容时握手失败，调用方应自动降级回 Python 实现。
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// 单帧上限（16 MiB），防止异常报文撑爆内存。
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// 握手请求。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol_version: u32,
+    pub client: String,
+}
+
+/// 握手响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ready {
+    pub protocol_version: u32,
+    pub server_version: String,
+    pub methods: Vec<String>,
+}
+
+/// 通用请求：method + 可选 params。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Request {
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+/// `chunk.split` 入参。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkSplitRequest {
+    pub text: String,
+    pub chunk_size: usize,
+    pub chunk_overlap: usize,
+}
+
+/// `chunk.split` 出参。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkSplitResponse {
+    pub chunks: Vec<String>,
+    pub separator: String,
+    pub elapsed_ms: f64,
+}
+
+/// 错误响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErrorResponse {
+    pub code: String,
+    pub message: String,
+}
+
+/// 写入一帧。
+pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, value: &T) -> std::io::Result<()> {
+    let payload = serde_json::to_vec(value)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "frame too large",
+        ));
+    }
+    writer.write_all(&(payload.len() as u32).to_be_bytes())?;
+    writer.write_all(&payload)?;
+    writer.flush()
+}
+
+/// 读取一帧。
+pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(reader: &mut R) -> std::io::Result<T> {
+    let mut header = [0u8; 4];
+    reader.read_exact(&mut header)?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length > MAX_FRAME_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "frame too large",
+        ));
+    }
+    let mut buffer = vec![0u8; length];
+    reader.read_exact(&mut buffer)?;
+    serde_json::from_slice(&buffer)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_round_trip() {
+        let request = Request {
+            method: "chunk.split".to_string(),
+            params: serde_json::json!({
+                "text": "段落一\n段落二",
+                "chunk_size": 40,
+                "chunk_overlap": 0
+            }),
+        };
+        let mut buffer: Vec<u8> = Vec::new();
+        write_frame(&mut buffer, &request).expect("写帧失败");
+
+        let mut cursor = std::io::Cursor::new(buffer);
+        let decoded: Request = read_frame(&mut cursor).expect("读帧失败");
+        assert_eq!(decoded.method, "chunk.split");
+        assert_eq!(decoded.params["chunk_size"], 40);
+    }
+
+    #[test]
+    fn typed_params_round_trip() {
+        let params = ChunkSplitRequest {
+            text: "文本".to_string(),
+            chunk_size: 800,
+            chunk_overlap: 100,
+        };
+        let encoded = serde_json::to_value(&params).expect("序列化失败");
+        let decoded: ChunkSplitRequest = serde_json::from_value(encoded).expect("反序列化失败");
+        assert_eq!(decoded.chunk_size, 800);
+        assert_eq!(decoded.chunk_overlap, 100);
+    }
+
+    #[test]
+    fn rejects_oversized_frame() {
+        let mut header = (MAX_FRAME_BYTES as u32 + 1).to_be_bytes().to_vec();
+        header.extend_from_slice(b"{}");
+        let mut cursor = std::io::Cursor::new(header);
+        let result: std::io::Result<Request> = read_frame(&mut cursor);
+        assert!(result.is_err());
+    }
+}
