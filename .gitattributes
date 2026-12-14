@@ -1,0 +1,6 @@
+# 默认按文本处理并统一 LF
+* text=auto eol=lf
+
+# 黄金语料必须字节保真：禁止任何行尾转换（CRLF 用例依赖原始字节）
+fixtures/synthetic/** -text
+fixtures/expected/** -text
