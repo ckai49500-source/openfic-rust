@@ -3,8 +3,7 @@
 //! 目标：与 Python `RecursiveCharacterChunker` 逐块等价
 //! （细则见 `docs/phase1-chunking-ipc.md` 第 2 节）。
 //!
-//! 当前阶段只提供 API 骨架与黄金语料工具；算法实现在 P1-3，
-//! 黄金等价测试在此之前标记为 `#[ignore]`。
+//! 算法实现与 Python 逐块等价（P1-3），黄金语料校验见 crates/chunking/tests/golden.rs。
 
 pub mod fixtures;
 
@@ -38,10 +37,200 @@ pub fn char_len(text: &str) -> usize {
     text.chars().count()
 }
 
-/// 分块主入口。
+/// 分块主入口：与 Python RecursiveCharacterChunker.split_text 逐块等价。
 ///
-/// # Panics
-/// P1-3 实现前调用会 panic；黄金等价测试在实现完成前保持 `#[ignore]`。
-pub fn split_text(_text: &str, _config: ChunkerConfig) -> SplitOutcome {
-    unimplemented!("P1-3：实现与 Python RecursiveCharacterChunker 逐块等价的分块")
+/// separator 按原始输入探测，与 tools/export_fixtures.py 的导出口径一致
+/// （见 tests/golden.rs 的说明）；内部段落切分则用 strip 后文本探测的
+/// 分隔符，两者仅当双换行恰好位于首尾被 strip 掉时不同。
+pub fn split_text(text: &str, config: ChunkerConfig) -> SplitOutcome {
+    let separator = detect_paragraph_sep(text).to_string();
+
+    // 与 Python __init__ 的配置钳制一致。
+    let chunk_size = config.chunk_size.max(1);
+    let chunk_overlap = config.chunk_overlap.min(chunk_size - 1);
+
+    let normalized = py_trim(text);
+    if normalized.is_empty() {
+        return SplitOutcome {
+            chunks: Vec::new(),
+            separator,
+        };
+    }
+    if char_len(normalized) <= chunk_size {
+        return SplitOutcome {
+            chunks: vec![normalized.to_string()],
+            separator,
+        };
+    }
+
+    let sep = detect_paragraph_sep(normalized);
+    let mut chunks: Vec<String> = Vec::new();
+    let mut buffer = String::new();
+    for paragraph in split_paragraphs(normalized, sep) {
+        if char_len(&paragraph) <= chunk_size {
+            let candidate = if buffer.is_empty() {
+                paragraph.clone()
+            } else {
+                format!("{buffer}{sep}{paragraph}")
+            };
+            if char_len(&candidate) <= chunk_size {
+                buffer = candidate;
+                continue;
+            }
+            if !buffer.is_empty() {
+                chunks.push(std::mem::take(&mut buffer));
+            }
+            buffer = with_overlap(&chunks, &paragraph, chunk_overlap);
+            continue;
+        }
+        if !buffer.is_empty() {
+            chunks.push(std::mem::take(&mut buffer));
+        }
+        chunks.extend(split_long_paragraph(&paragraph, chunk_size));
+    }
+    if !buffer.is_empty() {
+        chunks.push(buffer);
+    }
+    chunks.retain(|chunk| !chunk.is_empty());
+    SplitOutcome { chunks, separator }
+}
+
+const SENTENCE_SEPARATORS: &[char] = &['。', '！', '？', '!', '?', '…', '\n'];
+
+/// Python str.strip() 的空白口径：Rust is_whitespace 之外还包含 U+001C-U+001F。
+fn is_python_whitespace(ch: char) -> bool {
+    ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
+}
+
+fn py_trim(text: &str) -> &str {
+    text.trim_matches(is_python_whitespace)
+}
+
+fn split_paragraphs(text: &str, sep: &str) -> Vec<String> {
+    text.split(sep)
+        .map(py_trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_string())
+        .collect()
+}
+
+fn split_sentences(text: &str) -> Vec<String> {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    for (index, ch) in text.char_indices() {
+        if SENTENCE_SEPARATORS.contains(&ch) {
+            let end = index + ch.len_utf8();
+            sentences.push(text[start..end].to_string());
+            start = end;
+        }
+    }
+    if start < text.len() {
+        sentences.push(text[start..].to_string());
+    }
+    sentences.retain(|sentence| !py_trim(sentence).is_empty());
+    sentences
+}
+
+fn split_long_paragraph(paragraph: &str, chunk_size: usize) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut buffer = String::new();
+    for sentence in split_sentences(paragraph) {
+        if char_len(&sentence) <= chunk_size {
+            let candidate = if buffer.is_empty() {
+                sentence.clone()
+            } else {
+                format!("{buffer}{sentence}")
+            };
+            if char_len(&candidate) <= chunk_size {
+                buffer = candidate;
+                continue;
+            }
+            if !buffer.is_empty() {
+                pieces.push(std::mem::take(&mut buffer));
+            }
+            buffer = sentence;
+            continue;
+        }
+        if !buffer.is_empty() {
+            pieces.push(std::mem::take(&mut buffer));
+        }
+        pieces.extend(hard_split(&sentence, chunk_size));
+    }
+    if !buffer.is_empty() {
+        pieces.push(buffer);
+    }
+    pieces.retain(|piece| !piece.is_empty());
+    pieces
+}
+
+/// 按码点硬切；chunk_size >= 1（已在 split_text 中钳制）。
+fn hard_split(text: &str, chunk_size: usize) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut start_byte = 0;
+    let mut count = 0usize;
+    for (index, _) in text.char_indices() {
+        if count == chunk_size {
+            pieces.push(text[start_byte..index].to_string());
+            start_byte = index;
+            count = 0;
+        }
+        count += 1;
+    }
+    if start_byte < text.len() {
+        pieces.push(text[start_byte..].to_string());
+    }
+    pieces
+}
+
+fn with_overlap(chunks: &[String], current: &str, chunk_overlap: usize) -> String {
+    if chunk_overlap == 0 {
+        return current.to_string();
+    }
+    match chunks.last() {
+        None => current.to_string(),
+        Some(last) => format!("{}{current}", tail_chars(last, chunk_overlap)),
+    }
+}
+
+fn tail_chars(text: &str, count: usize) -> &str {
+    let total = char_len(text);
+    if count >= total {
+        return text;
+    }
+    let skip = total - count;
+    match text.char_indices().nth(skip) {
+        Some((byte_index, _)) => &text[byte_index..],
+        None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamps_config_like_python() {
+        let outcome = split_text(
+            "abc",
+            ChunkerConfig {
+                chunk_size: 0,
+                chunk_overlap: 99,
+            },
+        );
+        assert_eq!(outcome.chunks, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn separator_uses_raw_input_like_exporter() {
+        // 原始输入含双换行，但 strip 后内部按单换行切段；报告值跟导出脚本（原始口径）。
+        let outcome = split_text(
+            "\n\nabc\ndef\nghi",
+            ChunkerConfig {
+                chunk_size: 3,
+                chunk_overlap: 0,
+            },
+        );
+        assert_eq!(outcome.separator, "\n\n");
+        assert_eq!(outcome.chunks, vec!["abc", "def", "ghi"]);
+    }
 }

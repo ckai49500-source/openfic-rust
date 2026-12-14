@@ -1,6 +1,9 @@
 //! 黄金等价测试：Rust 分块结果必须与 Python 导出结果逐块一致。
 //!
-//! P1-3 完成分块实现后，移除 `#[ignore]` 并纳入 CI 门禁。
+//! separator 口径：期望文件由 tools/export_fixtures.py 按原始输入探测，
+//! Rust 的 SplitOutcome.separator 同样按原始输入计算（见 chunking::split_text）；
+//! 内部切分使用 strip 后文本探测的分隔符，两者仅在双换行恰好位于首尾被
+//! strip 掉时不同（如 blank_lines_only：原始口径为双换行，strip 后为空）。
 
 use std::fs;
 use std::path::PathBuf;
@@ -9,7 +12,6 @@ use openfic_chunking::fixtures::{fixtures_dir, load_expected, sha256_hex};
 use openfic_chunking::{split_text, ChunkerConfig};
 
 #[test]
-#[ignore = "P1-3：分块实现完成后启用"]
 fn golden_chunks_match_python() {
     let expected_dir = fixtures_dir().join("expected");
     let synthetic_dir = fixtures_dir().join("synthetic");
