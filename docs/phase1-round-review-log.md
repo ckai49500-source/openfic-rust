@@ -11,7 +11,7 @@
 | R1 | P1-1 脚手架 | 干净克隆重建（仅用已提交内容在临时目录重新构建并跑 fmt/clippy/test） | 本机未装 cargo-audit；由远端 CI audit 证据补齐 | 无代码改动；核对 GitHub Actions 该提交 windows/linux 均 success | 通过 |
 | R2 | P1-2 语料与期望 | 独立重算 + 规则覆盖矩阵（不调用导出脚本，直接加载主仓 Python 重算哈希） | 黄金语料缺少配置钳制（chunk_overlap ≥ chunk_size）用例 | 新增 `config_clamp` 合成/期望用例并重导出，12 用例 golden 通过 | 通过（修复后） |
 | R3 | P1-3 分块移植 | 随机差分测试（400 随机 + 12 黄金，Rust CLI vs 主仓 Python 逐条比对） | 新增单测一处 overlap 预期写错；fmt 曾不合规 | 用 Python 实测修正断言；cargo fmt 后 fmt/clippy/test 全绿；412/412 一致 | 通过 |
-| R4 | P1-4 IPC/sidecar | 待填 | 待填 | 待填 | 待填 |
+| R4 | P1-4 IPC/sidecar | 协议故障注入（独立 Python 脚本驱动 sidecar：流水线、非法参数、坏帧/超大帧头、EOF、大报文、强杀） | 未发现协议缺陷 | 故障巡检 15/15 通过；Rust 协议集成测试 10 项通过 | 通过 |
 | R5 | P1-5 Python 桥接 | 待填 | 待填 | 待填 | 待填 |
 | R6 | P1-6 验收与回滚演练 | 待填 | 待填 | 待填 | 待填 |
 
@@ -45,4 +45,14 @@
   - **检查项**：412 条用例的 chunks 顺序与内容完全一致、separator 一致、Rust CLI 无解析错误/无响应、fmt/clippy 回归。
   - **发现问题**：① 新增单测初版把 overlap 超限期望误写为 `["段落一","落一段落二"]`（实际上一块仅 3 字，尾部取整块，主仓 Python 实测为 `["段落一","段落一段落二"]`）；② 编辑后 `cargo fmt --check` 一度 exit 1。
   - **处理结果**：按主仓 Python 实测修正断言并 `cargo fmt --all`，fmt check 回归 0；`python tools/compare.py` 输出 `OK: 412/412 cases matched`；clippy 回归 0。
+  - **是否通过**：通过。
+
+### Round 4 — P1-4 IPC/sidecar
+
+- **执行内容**：实现 `crates/sidecar` stdio 服务：首帧解析为 hello（容忍额外 `capabilities` 字段），协议版本不匹配返回 `version_mismatch`；握手成功返回 `ready`（methods = chunk.split / health / version）；请求循环支持 `chunk.split`（调用 `openfic_chunking::split_text`，返回 chunks/separator/elapsed_ms）、`health`（`{status:"ok"}`）、`version`；错误码覆盖 `handshake_required` / `invalid_hello` / `invalid_params` / `unknown_method` / `invalid_frame`，单帧上限沿用 openfic-ipc 的 16 MiB；stdout 只写协议帧。新增 `crates/sidecar/tests/protocol.rs` 10 项集成测试（握手/方法、空文本、版本不匹配、未握手、坏 hello、非法参数与未知方法后连接存活、坏 JSON、超大帧头、握手前 EOF）。`cargo fmt --all`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 全绿。
+- **复核巡检（进入 R5 前）**：
+  - **复核方法**：协议故障注入——新增独立 Python 脚本 `tools/ipc_fault_check.py` 直接驱动编译出的 `openfic-sidecar.exe`，覆盖正常集成测试之外的对抗性输入与流边界（流水线 5 帧不等待读取、连续 4 类非法参数 + 未知方法、3 类握手异常、坏 JSON/超大帧头/0xFFFFFFFF 帧头、约 140KB 大报文、握手前后 EOF、强制 kill）。（与 R3 的随机差分比对角度不同。）
+  - **检查项**：15 个场景——流水线响应顺序与 chunk.split 对主仓 Python 一致性、EOF 后 exit code 与 stdout 无多余字节、错误码序列与连接存活、握手异常退出码、坏帧错误码、大报文（81 块）与 Python 一致、握手前 EOF 无输出、强杀不挂起。
+  - **发现问题**：未发现协议缺陷（15/15 PASS）。
+  - **处理结果**：无需修复；脚本保留为 `tools/ipc_fault_check.py` 以便 P1-6 验收复跑。
   - **是否通过**：通过。

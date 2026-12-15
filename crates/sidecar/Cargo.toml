@@ -12,3 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 openfic-ipc = { path = "../ipc" }
+openfic-chunking = { path = "../chunking" }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true

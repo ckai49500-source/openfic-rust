@@ -1,0 +1,242 @@
+//! sidecar stdio 协议集成测试：直接启动编译出的 openfic-sidecar 二进制。
+
+use std::io::{BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use openfic_ipc::{
+    read_frame, write_frame, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
+    Request, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+};
+use serde_json::{json, Value};
+
+struct Sidecar {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Sidecar {
+    fn spawn() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_openfic-sidecar"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("启动 sidecar 失败");
+        let stdin = child.stdin.take().expect("缺少 stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("缺少 stdout"));
+        Self {
+            child,
+            stdin: Some(stdin),
+            stdout,
+        }
+    }
+
+    fn send<T: serde::Serialize>(&mut self, value: &T) {
+        write_frame(self.stdin.as_mut().expect("stdin 已关闭"), value).expect("写帧失败");
+    }
+
+    fn recv<T: for<'de> serde::Deserialize<'de>>(&mut self) -> T {
+        read_frame(&mut self.stdout).expect("读帧失败")
+    }
+
+    fn hello(&mut self) -> Ready {
+        self.send(&Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client: "sidecar-test".to_string(),
+        });
+        self.recv::<Ready>()
+    }
+
+    fn request(&mut self, method: &str, params: Value) {
+        self.send(&Request {
+            method: method.to_string(),
+            params,
+        });
+    }
+
+    fn close_stdin(&mut self) {
+        self.stdin = None;
+    }
+
+    fn wait_exit(mut self) -> i32 {
+        self.stdin = None;
+        self.child
+            .wait()
+            .expect("等待 sidecar 退出失败")
+            .code()
+            .unwrap_or(-1)
+    }
+}
+
+impl Drop for Sidecar {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn handshake_chunk_health_version() {
+    let mut sc = Sidecar::spawn();
+    let ready = sc.hello();
+    assert_eq!(ready.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(ready.server_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(ready.methods, vec!["chunk.split", "health", "version"]);
+
+    sc.request(
+        "chunk.split",
+        json!({
+            "text": "段落A内容\n\n段落B内容",
+            "chunk_size": 6,
+            "chunk_overlap": 3
+        }),
+    );
+    let response: ChunkSplitResponse = sc.recv();
+    assert_eq!(response.chunks, vec!["段落A内容", "A内容段落B内容"]);
+    assert_eq!(response.separator, "\n\n");
+    assert!(response.elapsed_ms >= 0.0);
+
+    sc.request(
+        "chunk.split",
+        json!({ "text": "", "chunk_size": 800, "chunk_overlap": 100 }),
+    );
+    let empty: ChunkSplitResponse = sc.recv();
+    assert!(empty.chunks.is_empty());
+    assert_eq!(empty.separator, "\n");
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
+    sc.request("version", Value::Null);
+    let version: Value = sc.recv();
+    assert_eq!(version["server_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(version["protocol_version"], PROTOCOL_VERSION);
+
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn typed_chunk_request_serialization_round_trip() {
+    let params = ChunkSplitRequest {
+        text: "第一段\n第二段".to_string(),
+        chunk_size: 40,
+        chunk_overlap: 0,
+    };
+    let value = serde_json::to_value(&params).expect("序列化失败");
+    assert_eq!(value["chunk_size"], 40);
+    let decoded: ChunkSplitRequest = serde_json::from_value(value).expect("反序列化失败");
+    assert_eq!(decoded.text, params.text);
+}
+
+#[test]
+fn hello_tolerates_capabilities_field() {
+    let mut sc = Sidecar::spawn();
+    sc.send(&json!({
+        "protocol_version": PROTOCOL_VERSION,
+        "client": "sidecar-test",
+        "capabilities": ["chunk.split"]
+    }));
+    let ready: Ready = sc.recv();
+    assert_eq!(ready.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn version_mismatch_returns_error() {
+    let mut sc = Sidecar::spawn();
+    sc.send(&json!({ "protocol_version": PROTOCOL_VERSION + 1, "client": "sidecar-test" }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "version_mismatch");
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn request_before_hello_is_rejected() {
+    let mut sc = Sidecar::spawn();
+    sc.request("health", Value::Null);
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "handshake_required");
+    assert_eq!(sc.wait_exit(), 1);
+}
+
+#[test]
+fn invalid_hello_is_rejected() {
+    let mut sc = Sidecar::spawn();
+    sc.send(&json!({ "protocol_version": "not-a-number", "client": "sidecar-test" }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_hello");
+    assert_eq!(sc.wait_exit(), 1);
+}
+
+#[test]
+fn invalid_params_and_unknown_method_keep_connection_alive() {
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+
+    sc.request("chunk.split", json!({ "text": 123 }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    sc.request("nope", Value::Null);
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "unknown_method");
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn malformed_json_frame_returns_error() {
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+    let payload = b"{not json";
+    {
+        let stdin = sc.stdin.as_mut().expect("缺少 stdin");
+        stdin
+            .write_all(&(payload.len() as u32).to_be_bytes())
+            .unwrap();
+        stdin.write_all(payload).unwrap();
+        stdin.flush().unwrap();
+    }
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_frame");
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn oversized_frame_returns_error() {
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+    {
+        let stdin = sc.stdin.as_mut().expect("缺少 stdin");
+        stdin
+            .write_all(&(MAX_FRAME_BYTES as u32 + 1).to_be_bytes())
+            .unwrap();
+        stdin.flush().unwrap();
+    }
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_frame");
+    assert!(
+        err.message.contains("frame too large"),
+        "message={}",
+        err.message
+    );
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn eof_before_hello_exits_cleanly() {
+    let mut sc = Sidecar::spawn();
+    sc.close_stdin();
+    let mut output = Vec::new();
+    sc.stdout
+        .read_to_end(&mut output)
+        .expect("读取 stdout 失败");
+    assert!(output.is_empty(), "握手前关闭不应输出任何字节");
+    assert_eq!(sc.wait_exit(), 0);
+}

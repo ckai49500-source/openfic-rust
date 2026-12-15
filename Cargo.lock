@@ -102,7 +102,10 @@ dependencies = [
 name = "openfic-sidecar"
 version = "0.1.0"
 dependencies = [
+ "openfic-chunking",
  "openfic-ipc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
