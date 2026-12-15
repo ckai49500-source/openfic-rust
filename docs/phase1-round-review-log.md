@@ -13,7 +13,7 @@
 | R3 | P1-3 分块移植 | 随机差分测试（400 随机 + 12 黄金，Rust CLI vs 主仓 Python 逐条比对） | 新增单测一处 overlap 预期写错；fmt 曾不合规 | 用 Python 实测修正断言；cargo fmt 后 fmt/clippy/test 全绿；412/412 一致 | 通过 |
 | R4 | P1-4 IPC/sidecar | 协议故障注入（独立 Python 脚本驱动 sidecar：流水线、非法参数、坏帧/超大帧头、EOF、大报文、强杀） | 未发现协议缺陷 | 故障巡检 15/15 通过；Rust 协议集成测试 10 项通过 | 通过 |
 | R5 | P1-5 Python 桥接 | 端到端黑盒巡检（环境变量开关 + 真实 sidecar + 112 条语料统计影子差异与降级） | 执行测试时发现影子差异用例预期写反、stdout 未关闭 ResourceWarning（均已修）；复核未发现新问题 | 桥接单测 10 项通过；黑盒 5/5 场景通过（shadow_diffs=0、fallbacks=0） | 通过 |
-| R6 | P1-6 验收与回滚演练 | 待填 | 待填 | 待填 | 待填 |
+| R6 | P1-6 验收与回滚演练 | 全量回归复跑 + 回滚/崩溃/降级演练 + 文档状态核对（与 R5 正常路径影子统计不同） | 性能门禁未通过：Rust+IPC P95 慢于 Python 约 2 倍；定位并优化了 Rust 重复计数/重分配（纯计算已快约 3 倍），但 IPC 编解码+管道占端到端 84%–88%（>20% 触发 §1.4 PyO3 再评估） | 已出验收报告；其余 5 项通过；性能门禁未通过、M1.5 未达成，待用户决策 PyO3/豁免 | 不通过（仅性能门禁） |
 
 ## 详细记录
 
@@ -71,3 +71,18 @@
   - **发现问题**：未发现新缺陷（5/5 场景 PASS，112 条逐条与 Python 一致）。
   - **处理结果**：无需修复；脚本保留为 `tools/bridge_shadow_check.py` 供 P1-6 验收复跑。主仓 `chunking.py` 仅只读加载，未做任何修改。
   - **是否通过**：通过。
+
+### Round 6 — P1-6 验收与回滚演练
+
+- **执行内容**：
+  - 新增 `tools/bench.py` 做性能基准（主仓 Python 直调 vs Rust sidecar 经桥接 on，含 IPC；chunk_size=800/overlap=100；release sidecar）。首测 P95 劣于 Python（5k: 0.663 vs 0.117ms；50k: 4.368 vs 1.081ms），拆分发现 `split_text` 纯计算 2.214ms（50k）慢于 Python：打包段落时对累计 buffer 反复 `char_len()` 扫描并用 `format!` 重建字符串。
+  - 优化 `crates/chunking/src/lib.rs`：`split_paragraphs/split_sentences` 改用借用切片、增量 `buffer_len` 判断合入、`push_str` 原地追加、`tail_chars` 反向按码点取尾、去掉 `with_overlap` 重复分配；修复一处 clippy lifetime 告警。回归：`cargo fmt/clippy/test` 全绿、`tools/compare.py` 412/412 一致。
+  - 复测：Rust 纯计算 50k 0.261ms（Python 0.878ms，约 3.4x），但端到端 P95 仍为 Python 的 0.50x–0.52x（5k 0.304 vs 0.113ms；50k 2.205 vs 1.103ms；200k 9.486 vs 4.894ms）；耗时拆分 IPC 占比 84.4% / 86.4% / 87.7%。
+  - 新增 `tools/rollback_drill.py`（开关切回 on→off、on/shadow 运行中 kill sidecar 自愈、sidecar 缺失/版本回退模拟降级）→ 4/4 通过。
+  - 撰写 `docs/phase1-acceptance-report.md`；更新路线图 P1-4 ✅、P1-5 ✅、P1-6 🟡、M1.3 ✅、M1.4 ✅、M1.5 🟡（性能门禁未通过）。
+- **复核巡检（结束本轮前）**：
+  - **复核方法**：全量回归复跑 + 回滚/崩溃演练 + 文档一致性核对——与 R5 的“正常路径影子差异统计”不同，本轮从故障与回滚角度用 `tools/rollback_drill.py` 实际 kill sidecar 进程、切回 off、模拟 sidecar 不可用，并重新执行全部验收脚本与 Rust 门禁，核对 git 状态与文档记录一致。
+  - **检查项**：cargo fmt/clippy/test；compare.py 412/412；ipc_fault_check.py 15/15；bridge unittest 10 项；bridge_shadow_check.py 5/5；rollback_drill.py 4/4；bench.py 性能门禁（复核数据与结论一致）；git 工作区仅预期改动。
+  - **发现问题**：性能门禁未通过——IPC 编解码+管道占总耗时 84%–88%，即使 Rust 纯计算快约 3 倍，端到端 P95 仍劣化约 2 倍。
+  - **处理结果**：如实记录为未通过，不修改门禁口径强行通过；按路线图 §1.4“IPC 传输占耗时 >20% 时再评估 PyO3”提交决策（PyO3 进程内扩展 / 修订门禁豁免）；未进入 Phase 2。
+  - **是否通过**：**不通过（仅性能门禁未通过，其余 5 项通过）**。

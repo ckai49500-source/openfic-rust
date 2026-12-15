@@ -119,9 +119,9 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | P1-1 脚手架 | workspace、工具链、CI、`.gitattributes` | Rust + 测试/CI | CI 全绿（fmt/clippy/test/audit） | ✅ 完成 |
 | P1-2 语料与期望 | `fixtures/`（合成用例 + 期望哈希）、导出工具 | Python + 测试/CI | 完整性校验通过（输入哈希、格式、分隔符） | ✅ 完成 |
 | P1-3 分块移植 | `crates/chunking` 算法实现 + 单测 | Rust | 与 Python 逐块哈希一致（含边界）；摘除 `golden.rs` 的 `#[ignore]` | ✅ 完成（2026-12-14，本地 cargo test/clippy/fmt 全绿） |
-| P1-4 IPC/sidecar | stdio 服务：握手、`chunk.split`、`health`、`version` | Rust | 协议测试通过；超时/崩溃可被桥接层识别 | 🟡 协议 crate 已完成，服务待实现 |
-| P1-5 Python 桥接 | feature flag（`off`/`shadow`/`on`）+ 影子对比 | Python | 影子模式零差异；`off` 时行为与现状完全一致 | ⬜ 待做 |
-| P1-6 验收与回滚演练 | 验收报告、回滚演练记录 | 架构 + 测试/CI | 满足 §5.2 全部验收项 | ⬜ 待做 |
+| P1-4 IPC/sidecar | stdio 服务：握手、`chunk.split`、`health`、`version` | Rust | 协议测试通过；超时/崩溃可被桥接层识别 | ✅ 完成（stdio 服务 + 10 项协议集成测试 + Python 故障注入 15/15） |
+| P1-5 Python 桥接 | feature flag（`off`/`shadow`/`on`）+ 影子对比 | Python | 影子模式零差异；`off` 时行为与现状完全一致 | ✅ 完成（`bridge/openfic_rust_bridge`，10 项单测 + 端到端 5/5 场景） |
+| P1-6 验收与回滚演练 | 验收报告、回滚演练记录 | 架构 + 测试/CI | 满足 §5.2 全部验收项 | 🟡 验收报告已出（`docs/phase1-acceptance-report.md`）；6 项中 5 项通过，性能门禁未通过（IPC 占 84%–88%），待决策 PyO3/豁免 |
 
 **Phase 1 必须逐条复刻的现有行为**（来源：主仓 `retrieval/internal/indexing/chunking.py`）：
 1. 分隔符探测：含 `\n\n` 用 `\n\n`，否则用 `\n`
@@ -225,9 +225,9 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M0 | 协议握手可用、基线采集完成、契约测试入门禁 | ⬜ 待做（Phase 0 部分能力已由 P1-1 提前覆盖） |
 | M1.1 | 脚手架 + CI 绿 + 语料与期望导出完成 | ✅ 已达成 |
 | M1.2 | 分块与 Python 逐块等价（单测 + 语料） | ✅ 已达成 |
-| M1.3 | IPC/sidecar 可用，握手与降级验证通过 | 🟡 协议 crate 完成 |
-| M1.4 | 影子模式零差异 | ⬜ 待做 |
-| M1.5 | Phase 1 验收通过，可进入 Phase 2 | ⬜ 待做 |
+| M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
+| M1.4 | 影子模式零差异 | ✅ 已达成 |
+| M1.5 | Phase 1 验收通过，可进入 Phase 2 | 🟡 未达成（仅性能门禁未通过，见 `docs/phase1-acceptance-report.md` §2/§5） |
 | M2 | 检索一致性达标 + 自动降级验证通过 | ⬜ |
 | M3 | ASR 结果等价，独立启停可用 | ⬜ |
 | M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |

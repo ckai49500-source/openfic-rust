@@ -64,29 +64,38 @@ pub fn split_text(text: &str, config: ChunkerConfig) -> SplitOutcome {
     }
 
     let sep = detect_paragraph_sep(normalized);
+    let sep_len = char_len(sep);
     let mut chunks: Vec<String> = Vec::new();
     let mut buffer = String::new();
-    for paragraph in split_paragraphs(normalized, sep) {
-        if char_len(&paragraph) <= chunk_size {
-            let candidate = if buffer.is_empty() {
-                paragraph.clone()
-            } else {
-                format!("{buffer}{sep}{paragraph}")
-            };
-            if char_len(&candidate) <= chunk_size {
-                buffer = candidate;
+    let mut buffer_len = 0usize;
+    for (paragraph, paragraph_len) in split_paragraphs(normalized, sep) {
+        if paragraph_len <= chunk_size {
+            if buffer.is_empty() {
+                buffer.push_str(paragraph);
+                buffer_len = paragraph_len;
                 continue;
             }
-            if !buffer.is_empty() {
-                chunks.push(std::mem::take(&mut buffer));
+            if buffer_len + sep_len + paragraph_len <= chunk_size {
+                buffer.push_str(sep);
+                buffer.push_str(paragraph);
+                buffer_len += sep_len + paragraph_len;
+                continue;
             }
-            buffer = with_overlap(&chunks, &paragraph, chunk_overlap);
+            chunks.push(std::mem::take(&mut buffer));
+            // shortcut: overlap 取上一块尾部码点，按码点计数而非字节；仅段落打包路径使用重叠
+            let overlap = chunk_overlap.min(buffer_len);
+            if overlap > 0 {
+                let last = chunks.last().expect("刚压入的非空缓冲块");
+                buffer.push_str(tail_chars(last, overlap));
+            }
+            buffer.push_str(paragraph);
+            buffer_len = overlap + paragraph_len;
             continue;
         }
         if !buffer.is_empty() {
             chunks.push(std::mem::take(&mut buffer));
         }
-        chunks.extend(split_long_paragraph(&paragraph, chunk_size));
+        chunks.extend(split_long_paragraph(paragraph, chunk_size));
     }
     if !buffer.is_empty() {
         chunks.push(buffer);
@@ -106,55 +115,61 @@ fn py_trim(text: &str) -> &str {
     text.trim_matches(is_python_whitespace)
 }
 
-fn split_paragraphs(text: &str, sep: &str) -> Vec<String> {
+fn split_paragraphs<'a>(text: &'a str, sep: &str) -> Vec<(&'a str, usize)> {
     text.split(sep)
         .map(py_trim)
         .filter(|part| !part.is_empty())
-        .map(|part| part.to_string())
+        .map(|part| (part, char_len(part)))
         .collect()
 }
 
-fn split_sentences(text: &str) -> Vec<String> {
+fn split_sentences(text: &str) -> Vec<(&str, usize)> {
     let mut sentences = Vec::new();
     let mut start = 0;
     for (index, ch) in text.char_indices() {
         if SENTENCE_SEPARATORS.contains(&ch) {
             let end = index + ch.len_utf8();
-            sentences.push(text[start..end].to_string());
+            push_sentence(&mut sentences, &text[start..end]);
             start = end;
         }
     }
     if start < text.len() {
-        sentences.push(text[start..].to_string());
+        push_sentence(&mut sentences, &text[start..]);
     }
-    sentences.retain(|sentence| !py_trim(sentence).is_empty());
     sentences
 }
 
+fn push_sentence<'a>(sentences: &mut Vec<(&'a str, usize)>, slice: &'a str) {
+    if !py_trim(slice).is_empty() {
+        sentences.push((slice, char_len(slice)));
+    }
+}
+
 fn split_long_paragraph(paragraph: &str, chunk_size: usize) -> Vec<String> {
-    let mut pieces = Vec::new();
+    let mut pieces: Vec<String> = Vec::new();
     let mut buffer = String::new();
-    for sentence in split_sentences(paragraph) {
-        if char_len(&sentence) <= chunk_size {
-            let candidate = if buffer.is_empty() {
-                sentence.clone()
-            } else {
-                format!("{buffer}{sentence}")
-            };
-            if char_len(&candidate) <= chunk_size {
-                buffer = candidate;
+    let mut buffer_len = 0usize;
+    for (sentence, sentence_len) in split_sentences(paragraph) {
+        if sentence_len <= chunk_size {
+            if buffer.is_empty() {
+                buffer.push_str(sentence);
+                buffer_len = sentence_len;
                 continue;
             }
-            if !buffer.is_empty() {
-                pieces.push(std::mem::take(&mut buffer));
+            if buffer_len + sentence_len <= chunk_size {
+                buffer.push_str(sentence);
+                buffer_len += sentence_len;
+                continue;
             }
-            buffer = sentence;
+            pieces.push(std::mem::take(&mut buffer));
+            buffer.push_str(sentence);
+            buffer_len = sentence_len;
             continue;
         }
         if !buffer.is_empty() {
             pieces.push(std::mem::take(&mut buffer));
         }
-        pieces.extend(hard_split(&sentence, chunk_size));
+        pieces.extend(hard_split(sentence, chunk_size));
     }
     if !buffer.is_empty() {
         pieces.push(buffer);
@@ -182,23 +197,12 @@ fn hard_split(text: &str, chunk_size: usize) -> Vec<String> {
     pieces
 }
 
-fn with_overlap(chunks: &[String], current: &str, chunk_overlap: usize) -> String {
-    if chunk_overlap == 0 {
-        return current.to_string();
-    }
-    match chunks.last() {
-        None => current.to_string(),
-        Some(last) => format!("{}{current}", tail_chars(last, chunk_overlap)),
-    }
-}
-
+/// 取末尾 count 个码点（count > 0）；count 不小于码点数时返回原串。
 fn tail_chars(text: &str, count: usize) -> &str {
-    let total = char_len(text);
-    if count >= total {
-        return text;
+    if count == 0 {
+        return "";
     }
-    let skip = total - count;
-    match text.char_indices().nth(skip) {
+    match text.char_indices().rev().nth(count - 1) {
         Some((byte_index, _)) => &text[byte_index..],
         None => text,
     }
