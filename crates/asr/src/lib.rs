@@ -241,7 +241,9 @@ mod tests {
         let digest = Sha256::digest("你好".as_bytes());
         let value = hex(&digest);
         assert_eq!(value.len(), 64);
-        assert!(value.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(value
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 
     #[test]
