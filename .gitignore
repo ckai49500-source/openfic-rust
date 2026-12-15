@@ -5,6 +5,9 @@
 
 # Python（桥接/脚本）
 /.venv/
+/.venv-p2ref/
+/.tmp/
+/.tmp-lance-src/
 __pycache__/
 *.py[cod]
 
