@@ -26,8 +26,7 @@ fn chunk_split<'py>(
     chunk_size: usize,
     chunk_overlap: usize,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (chunks, separator) =
-        py.allow_threads(|| chunk_split_impl(text, chunk_size, chunk_overlap));
+    let (chunks, separator) = py.detach(|| chunk_split_impl(text, chunk_size, chunk_overlap));
     let result = PyDict::new(py);
     result.set_item("chunks", chunks)?;
     result.set_item("separator", separator)?;

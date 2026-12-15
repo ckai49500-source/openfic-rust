@@ -63,14 +63,14 @@
 
 2026-12-15 用户确认「落地 PyO3 进程内扩展」后，新增进程内后端并按其验收性能门禁：
 
-- **实现**：新增 `crates/pyext`（crate `openfic-pyo3`，模块名 `openfic_chunking_pyo3`，PyO3 0.24 + `abi3-py39`，`allow_threads` 释放 GIL 后调用 `openfic-chunking` 纯函数）；桥接新增 `OPENFIC_RUST_CHUNKING_BACKEND=sidecar|pyo3`（缺省 sidecar；pyo3 导入失败时记录回退原因并自动回退 sidecar，再失败降级 Python）；构建脚本 `tools/build_pyo3.ps1` 在 Windows 将 `target/release/openfic_chunking_pyo3.dll` 复制为 `bridge/_pyo3/openfic_chunking_pyo3.pyd`（已加入 `.gitignore`，不入库；本机无可用 maturin wheel，不走 maturin）。
+- **实现**：新增 `crates/pyext`（crate `openfic-pyo3`，模块名 `openfic_chunking_pyo3`，PyO3 0.29 + `abi3-py39`，`detach` 释放 GIL 后调用 `openfic-chunking` 纯函数；初版 0.24 曾触发 RUSTSEC-2026-0176/0177，已升级至 0.29.3）；桥接新增 `OPENFIC_RUST_CHUNKING_BACKEND=sidecar|pyo3`（缺省 sidecar；pyo3 导入失败时记录回退原因并自动回退 sidecar，再失败降级 Python）；构建脚本 `tools/build_pyo3.ps1` 在 Windows 将 `target/release/openfic_chunking_pyo3.dll` 复制为 `bridge/_pyo3/openfic_chunking_pyo3.pyd`（已加入 `.gitignore`，不入库；本机无可用 maturin wheel，不走 maturin）。
 - **门禁变更**：性能门禁按后端分别验收——**PyO3 后端 P95 必须 ≤ Python**；sidecar 后端（stdio IPC）保留为进程隔离形态，不再作为分块性能门禁（与路线图 §1.4「IPC 占比 >20% 时再评估 PyO3」一致）。
 - **实测（`chunk_size=800, chunk_overlap=100`，Python 直调 vs `bench.py --backend pyo3` 含桥接，Python 15 次/Rust 30 次）**：
 
 | 文本字符数 | Python P50 / P95 (ms) | Rust(pyo3) P50 / P95 (ms) | P95 加速（Python/Rust） | 首调 (ms) |
 |---|---|---|---|---|
 | 5,003 | 0.087 / 0.094 | 0.062 / 0.079 | 1.18x ✅ | 0.10 |
-| 50,017 | 0.999 / 1.065 | 0.684 / 0.774 | 1.38x ✅ | 0.67 |
+| 50,017 | 0.999 / 1.065 | 0.684 / 0.774 | 1.38x ✅ | 0.67 （0.29.3 复测 P95 0.665 ms，1.27x，仍通过） |
 | 200,024 | 3.661 / 3.835 | 2.583 / 2.748 | 1.40x ✅ | 2.82 |
 
 - **回归（双后端）**：`cargo fmt/clippy/test` 全绿（26 项）；`compare.py` 412/412；`ipc_fault_check.py` 15/15；`bridge/tests` 13 项（含同进程二次构造 pyo3 桥接不回退回归）；`bridge_shadow_check.py --backend sidecar|pyo3` 各 5/5（均打印真实 client 类型与回退原因）；`rollback_drill.py --backend sidecar|pyo3` 各 4/4（pyo3 分支验证扩展工作与缺失降级，扩展缺失场景用全新子进程验证，不用已缓存模块结论冒充）；`bench.py --backend pyo3` 通过、`--backend sidecar` 仍 FAIL（0.43x–0.51x，与 §2 一致）。
