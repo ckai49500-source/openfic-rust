@@ -267,6 +267,7 @@ fn retrieval_invalid_params_keep_connection_alive() {
     assert_eq!(sc.wait_exit(), 0);
 }
 
+#[test]
 fn retrieval_error_keeps_connection_alive() {
     // 表不存在等检索错误同样只回 retrieval_error，进程不退出。
     let mut sc = Sidecar::spawn();
