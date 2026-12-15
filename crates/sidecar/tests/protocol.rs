@@ -4,8 +4,8 @@ use std::io::{BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use openfic_ipc::{
-    read_frame, write_frame, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
-    Request, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    read_frame, write_frame, AsrStatusResponse, ChunkSplitRequest, ChunkSplitResponse,
+    ErrorResponse, Hello, Ready, Request, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -88,6 +88,8 @@ fn handshake_chunk_health_version() {
             "chunk.split",
             "retrieval.search",
             "retrieval.ensure",
+            "asr.transcribe",
+            "asr.status",
             "health",
             "version"
         ]
@@ -286,6 +288,87 @@ fn retrieval_error_keeps_connection_alive() {
     );
     let err: ErrorResponse = sc.recv();
     assert_eq!(err.code, "retrieval_error", "message={}", err.message);
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn asr_status_and_invalid_inputs_keep_connection_alive() {
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+
+    // status 缺 pcm_base64 亦可达（独立结构，字段默认），模型缺失时 ready=false
+    sc.request(
+        "asr.status",
+        json!({
+            "model_path": "/definitely-missing-openfic-asr/model.onnx",
+            "tokens_path": "/definitely-missing-openfic-asr/tokens.txt",
+            "vad_path": "/definitely-missing-openfic-asr/vad.onnx"
+        }),
+    );
+    let status: AsrStatusResponse = sc.recv();
+    assert!(!status.ready);
+    assert!(!status.model_exists && !status.tokens_exists && !status.vad_exists);
+
+    // 非法 base64
+    sc.request(
+        "asr.transcribe",
+        json!({
+            "language": "auto",
+            "model_path": "/definitely-missing-openfic-asr/model.onnx",
+            "tokens_path": "/definitely-missing-openfic-asr/tokens.txt",
+            "vad_path": "/definitely-missing-openfic-asr/vad.onnx",
+            "pcm_base64": "!!!not-base64!!!"
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    // 奇数字节（单字节解码）
+    sc.request(
+        "asr.transcribe",
+        json!({
+            "language": "auto",
+            "model_path": "/definitely-missing-openfic-asr/model.onnx",
+            "tokens_path": "/definitely-missing-openfic-asr/tokens.txt",
+            "vad_path": "/definitely-missing-openfic-asr/vad.onnx",
+            "pcm_base64": "AA=="
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    // 不支持语言
+    sc.request(
+        "asr.transcribe",
+        json!({
+            "language": "fr",
+            "model_path": "/definitely-missing-openfic-asr/model.onnx",
+            "tokens_path": "/definitely-missing-openfic-asr/tokens.txt",
+            "vad_path": "/definitely-missing-openfic-asr/vad.onnx",
+            "pcm_base64": "AAAA"
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    // 模型未就绪（合法短 PCM + 白名单语言）→ asr_not_ready，进程仍存活
+    sc.request(
+        "asr.transcribe",
+        json!({
+            "language": "auto",
+            "model_path": "/definitely-missing-openfic-asr/model.onnx",
+            "tokens_path": "/definitely-missing-openfic-asr/tokens.txt",
+            "vad_path": "/definitely-missing-openfic-asr/vad.onnx",
+            "pcm_base64": "AAAAAAAAAAAAAAAAAAAAAA=="
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "asr_not_ready", "message={}", err.message);
 
     sc.request("health", Value::Null);
     let health: Value = sc.recv();

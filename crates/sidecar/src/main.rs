@@ -8,9 +8,11 @@
 use std::io::{self, Write};
 use std::sync::mpsc;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use openfic_chunking::{split_text, ChunkerConfig};
 use openfic_ipc::{
-    read_frame, write_frame, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
+    read_frame, write_frame, AsrStatusRequest, AsrStatusResponse, AsrTranscribeRequest,
+    AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
     Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest, RetrievalSearchResponse,
     PROTOCOL_VERSION,
 };
@@ -143,9 +145,95 @@ fn dispatch_retrieval(
     });
 }
 
+fn dispatch_asr_transcribe(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: AsrTranscribeRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let pcm_bytes = STANDARD
+        .decode(params.pcm_base64.as_bytes())
+        .map_err(|err| ("invalid_params", format!("invalid pcm_base64: {err}")))?;
+    if pcm_bytes.len() % 2 != 0 {
+        return Err((
+            "invalid_params",
+            "pcm_base64 decodes to odd byte length".to_string(),
+        ));
+    }
+    // 与主仓 audio.py 一致：16 kHz 单声道 s16le，上限 300 秒（4800000 采样）。
+    let samples: Vec<i16> = pcm_bytes
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    if samples.is_empty() || samples.len() > 16000 * 300 {
+        return Err((
+            "invalid_params",
+            format!(
+                "recording must be between 0 and 300 seconds, got {} samples",
+                samples.len()
+            ),
+        ));
+    }
+    let config = openfic_asr::AsrConfig {
+        model_path: params.model_path,
+        tokens_path: params.tokens_path,
+        vad_path: params.vad_path,
+        language: params.language,
+    };
+    let started = std::time::Instant::now();
+    let outcome = openfic_asr::transcribe_pcm(&config, &samples)
+        .map_err(|err| (asr_error_code(&err), err.to_string()))?;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let audio_seconds = samples.len() as f64 / 16000.0;
+    serde_json::to_value(AsrTranscribeResponse {
+        text: outcome.text,
+        elapsed_ms,
+        audio_seconds,
+        segments: outcome.segments,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn asr_error_code(err: &openfic_asr::AsrError) -> &'static str {
+    match err {
+        openfic_asr::AsrError::UnsupportedLanguage(_) => "invalid_params",
+        openfic_asr::AsrError::ModelsNotReady { .. } => "asr_not_ready",
+        _ => "asr_error",
+    }
+}
+
+fn dispatch_asr_status(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: AsrStatusRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let config = openfic_asr::AsrConfig {
+        model_path: params.model_path,
+        tokens_path: params.tokens_path,
+        vad_path: params.vad_path,
+        language: params.language,
+    };
+    let status = openfic_asr::model_status(&config);
+    serde_json::to_value(AsrStatusResponse {
+        ready: status.ready,
+        model_exists: status.model_exists,
+        tokens_exists: status.tokens_exists,
+        vad_exists: status.vad_exists,
+        version: status.version,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_asr_thread(request: &Request, tx: &mpsc::Sender<Result<Value, (String, String)>>) {
+    let sender = tx.clone();
+    let params = request.params.clone();
+    std::thread::spawn(move || {
+        // sherpa decode 为阻塞原生调用：独立线程执行，不占用 tokio worker；串行客户端下 pending 计数安全。
+        let result =
+            dispatch_asr_transcribe(params).map_err(|(code, message)| (code.to_string(), message));
+        let _ = sender.send(result);
+    });
+}
+
 fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
     match request.method.as_str() {
         "chunk.split" => dispatch_chunk(request),
+        "asr.status" => dispatch_asr_status(request.params.clone()),
         "health" => Ok(json!({ "status": "ok" })),
         "version" => Ok(json!({
             "server_version": env!("CARGO_PKG_VERSION"),
@@ -207,6 +295,8 @@ fn main() {
             "chunk.split".to_string(),
             "retrieval.search".to_string(),
             "retrieval.ensure".to_string(),
+            "asr.transcribe".to_string(),
+            "asr.status".to_string(),
             "health".to_string(),
             "version".to_string(),
         ],
@@ -256,6 +346,9 @@ fn main() {
                     {
                         pending += 1;
                         dispatch_retrieval(&runtime, &request, &result_tx);
+                    } else if request.method == "asr.transcribe" {
+                        pending += 1;
+                        dispatch_asr_thread(&request, &result_tx);
                     } else {
                         match dispatch(&request) {
                             Ok(response) => {

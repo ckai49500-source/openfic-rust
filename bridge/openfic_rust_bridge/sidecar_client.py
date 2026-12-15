@@ -158,6 +158,20 @@ class SidecarClient:
         self.reset()
         raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
+    def asr_transcribe(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("asr.transcribe", params, timeout=timeout)
+        if isinstance(response, dict) and "text" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def asr_status(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("asr.status", params, timeout=timeout)
+        if isinstance(response, dict) and "ready" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
     def retrieval_ensure(self, params: dict, timeout: float | None = None) -> dict:
         response = self.request("retrieval.ensure", params, timeout=timeout)
         if isinstance(response, dict) and response.get("status") == "ready":

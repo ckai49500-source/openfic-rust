@@ -1,0 +1,15 @@
+[package]
+name = "openfic-asr"
+description = "OpenFic 本地 ASR 外壳（sherpa-onnx SenseVoice，与主仓 Python 逐段等价）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+serde.workspace = true
+sherpa-onnx = "=2.0.4"
+thiserror = "2"
+
+[dev-dependencies]
+serde_json.workspace = true

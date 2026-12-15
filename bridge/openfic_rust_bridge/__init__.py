@@ -26,6 +26,7 @@ import threading
 from pathlib import Path
 
 from .pyo3_client import Pyo3Client, default_pyo3_module_path
+from .asr_shadow import AsrShadowBridge, validate_pcm_base64
 from .retrieval_shadow import RetrievalShadowBridge, compare_hits
 from .sidecar_client import SidecarClient, SidecarError
 
@@ -37,6 +38,8 @@ __all__ = [
     "default_pyo3_module_path",
     "RetrievalShadowBridge",
     "compare_hits",
+    "AsrShadowBridge",
+    "validate_pcm_base64",
     "load_python_chunking",
     "default_sidecar_path",
     "DEFAULT_CHUNKING_PY",

@@ -136,6 +136,48 @@ pub struct RetrievalEnsureRequest {
     pub force_rebuild: bool,
 }
 
+/// `asr.transcribe` 入参（音频内存传递，不落盘）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsrTranscribeRequest {
+    pub language: String,
+    pub model_path: String,
+    pub tokens_path: String,
+    pub vad_path: String,
+    /// 已校验的 16 kHz 单声道 s16le PCM（base64，解码后 2 字节/采样；上限与主仓 MAX_BYTES 一致）。
+    pub pcm_base64: String,
+}
+
+/// `asr.transcribe` 出参。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsrTranscribeResponse {
+    pub text: String,
+    pub elapsed_ms: f64,
+    pub audio_seconds: f64,
+    pub segments: usize,
+}
+
+/// `asr.status` 入参（与 transcribe 共用路径字段，pcm 可缺省）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsrStatusRequest {
+    #[serde(default)]
+    pub language: String,
+    pub model_path: String,
+    pub tokens_path: String,
+    pub vad_path: String,
+    #[serde(default)]
+    pub pcm_base64: String,
+}
+
+/// `asr.status` 出参（只报模型文件就绪状态，不含路径内容以外的敏感信息）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsrStatusResponse {
+    pub ready: bool,
+    pub model_exists: bool,
+    pub tokens_exists: bool,
+    pub vad_exists: bool,
+    pub version: String,
+}
+
 /// 错误响应。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorResponse {

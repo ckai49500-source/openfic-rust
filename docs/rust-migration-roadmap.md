@@ -141,6 +141,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 ### 3.5 Phase 3：ASR 外壳
 - 交付物：Rust 进程封装 sherpa-onnx（模型下载/缓存、VAD、识别），协议暴露。
 - 验收：同音频逐段识别结果等价；RTF 不劣于基线；可独立启停。
+- **状态：✅ 本地验收完成（2026-12-15），双 CI 验证中（详见 docs/phase3-asr-review.md）**：`crates/asr` + sidecar `asr.transcribe`/`asr.status`；真实语音 zh/en 逐段等价（双边文本哈希一致），release RTF zh 0.273<0.289、en 0.214<0.223 不劣于基线；版本错位为既定取舍（Rust sherpa-onnx 2.0.4 修复 zip 审计问题 vs Python 基线 1.13.8，在两段音频上实测等价）。
 
 ### 3.6 Phase 4：后台运行时
 - 交付物：Rust 监督器 + worker（队列、重试、退避、崩溃隔离、资源配额），替换 ZMQ 编排层；任务定义与业务逻辑仍在 Python。
@@ -229,7 +230,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
 | M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
 | M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md） |
-| M3 | ASR 结果等价，独立启停可用 | ⬜ |
+| M3 | ASR 结果等价，独立启停可用 | ✅ 已达成（本地；双 CI 验证中，见 docs/phase3-asr-review.md） |
 | M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |
 | M5 | 插件沙箱能力/配额/审计生效，Python 插件零改动可用 | ⬜ |
 
