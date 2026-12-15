@@ -121,7 +121,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | P1-3 分块移植 | `crates/chunking` 算法实现 + 单测 | Rust | 与 Python 逐块哈希一致（含边界）；摘除 `golden.rs` 的 `#[ignore]` | ✅ 完成（2026-12-14，本地 cargo test/clippy/fmt 全绿） |
 | P1-4 IPC/sidecar | stdio 服务：握手、`chunk.split`、`health`、`version` | Rust | 协议测试通过；超时/崩溃可被桥接层识别 | ✅ 完成（stdio 服务 + 10 项协议集成测试 + Python 故障注入 15/15） |
 | P1-5 Python 桥接 | feature flag（`off`/`shadow`/`on`）+ 影子对比 | Python | 影子模式零差异；`off` 时行为与现状完全一致 | ✅ 完成（`bridge/openfic_rust_bridge`，10 项单测 + 端到端 5/5 场景） |
-| P1-6 验收与回滚演练 | 验收报告、回滚演练记录 | 架构 + 测试/CI | 满足 §5.2 全部验收项 | 🟡 验收报告已出（`docs/phase1-acceptance-report.md`）；6 项中 5 项通过，性能门禁未通过（IPC 占 84%–88%），待决策 PyO3/豁免 |
+| P1-6 验收与回滚演练 | 验收报告、回滚演练记录 | 架构 + 测试/CI | 满足 §5.2 全部验收项 | ✅ 完成（6 项按 PyO3 后端验收口径全部通过；sidecar 性能门禁仍不达标保留为可选隔离形态，见 `docs/phase1-acceptance-report.md` §6） |
 
 **Phase 1 必须逐条复刻的现有行为**（来源：主仓 `retrieval/internal/indexing/chunking.py`）：
 1. 分隔符探测：含 `\n\n` 用 `\n\n`，否则用 `\n`
@@ -227,7 +227,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.2 | 分块与 Python 逐块等价（单测 + 语料） | ✅ 已达成 |
 | M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
-| M1.5 | Phase 1 验收通过，可进入 Phase 2 | 🟡 未达成（仅性能门禁未通过，见 `docs/phase1-acceptance-report.md` §2/§5） |
+| M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；本地提交待推送后打 `phase-1-chunking-v0.1.0` tag） |
 | M2 | 检索一致性达标 + 自动降级验证通过 | ⬜ |
 | M3 | ASR 结果等价，独立启停可用 | ⬜ |
 | M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |

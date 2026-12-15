@@ -3,7 +3,8 @@
 - 日期：2026-12-15
 - 分支：`phase/1-chunking`（R6 提交随本报告入库；此前提交 `64dcd61`、`159a68f`、`10ef087`）
 - 环境：Windows 10 x64、cargo/rustc 1.100.1（release sidecar）、Python 3.13.14
-- 结论：**P1-1 ~ P1-5 完成并通过复核；P1-6 六项验收中 5 项通过、1 项未通过（性能门禁）；M1.5 未达成，暂不进入 Phase 2。**
+- 结论（初版）：**P1-1 ~ P1-5 完成并通过复核；P1-6 六项验收中 5 项通过、1 项未通过（性能门禁）；M1.5 未达成，暂不进入 Phase 2。**
+- **后续更新（2026-12-15，用户选定落地 PyO3）**：新增进程内 PyO3 扩展（abi3，基线 CPython 3.9+）后，性能门禁改为按 PyO3 后端验收并通过（P95 为 Python 的 1.18x–1.41x）；sidecar 后端仍按原口径不达标并保留。M1.5 达成，可进入 Phase 2（详见 §6）。
 
 ## 1. 验收标准逐条对照（docs/phase1-chunking-ipc.md §6.2）
 
@@ -11,14 +12,14 @@
 |---|---|---|---|
 | 1 | 黄金语料 100% 逐块一致（含边界） | `cargo test --workspace`：golden 12 用例逐块 SHA-256 一致（新增 `config_clamp` 配置钳制用例）；`python tools/compare.py`：fixtures=12 + random=400（seed 20261215）→ `OK: 412/412 cases matched`（chunks 与 separator） | ✅ 通过 |
 | 2 | 影子模式连续运行差异计数为 0 | `python tools/bridge_shadow_check.py`（真实 sidecar + 主仓 chunking.py，12 黄金 + 100 随机）：`shadow_checked=112, shadow_diffs=0, rust_errors=0`；`bridge/tests` 10 项单测（影子差异仅计数/落日志、不改返回值、不抛异常） | ✅ 通过 |
-| 3 | 性能不低于 Python 基线（P95 不劣化） | `python tools/bench.py --sizes 5000,50000,200000`（release sidecar，经桥接 on 含 IPC）：P95 全部劣于 Python 基线，见 §2 | ❌ **未通过** |
+| 3 | 性能不低于 Python 基线（P95 不劣化） | **PyO3 后端**：`python tools/bench.py --backend pyo3 --sizes 5000,50000,200000` 三个规模 P95 均快于 Python（1.18x–1.41x，见 §6）→ ✅ 通过；sidecar 后端（stdio IPC，见 §2）仍不达标、保留为可选隔离形态 | ✅ **通过（PyO3 后端验收口径）** |
 | 4 | 开关 `off` 时行为与现状完全一致 | `bridge_shadow_check.py` off 场景（sidecar 指向不存在路径）：112 条结果与 Python 逐条一致，`python_calls=112, rust_ok=0, rust_errors=0, fallbacks=0`；单测确认 off 从不调用客户端 | ✅ 通过 |
 | 5 | sidecar 异常自动降级，Python 侧无错误泄漏 | `python tools/ipc_fault_check.py` 15/15（流水线、非法参数、坏 JSON、超大帧头、EOF、大报文、强杀）；桥接单测（缺失 sidecar、超时错误均静默返回 Python）；`bridge_shadow_check.py` on/shadow + sidecar 缺失场景均无异常且结果一致 | ✅ 通过 |
 | 6 | 回滚演练（开关切回 + 版本回退） | `python tools/rollback_drill.py` 4/4：on→off 输出逐条一致且 off 无 sidecar 调用；on 模式运行中 kill sidecar 后下次调用自动重连（pid 变化、结果一致、fallbacks=0）；shadow 模式崩溃后静默恢复；sidecar 不可用（模拟版本回退/缺失）on 模式 12/12 自动降级且结果一致 | ✅ 通过 |
 
-其余门禁：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（10+2+1+3+10 共 26 项）全绿；`bridge/tests` 10 项 `-W error::ResourceWarning` 通过；P1-1 干净克隆重建通过；推送提交 `2477cc4` 的 GitHub Actions windows（fmt/clippy/test/audit）与 linux 冒烟均 success（本机未装 cargo-audit）。
+其余门禁：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（10+2+1+3+10 共 26 项；新增 pyext 0 项）全绿；`bridge/tests` 13 项 `-W error::ResourceWarning` 通过；P1-1 干净克隆重建通过；推送提交 `2477cc4` 的 GitHub Actions windows（fmt/clippy/test/audit）与 linux 冒烟均 success（本机未装 cargo-audit）。
 
-## 2. 性能门禁数据（未通过）
+## 2. 性能门禁数据（sidecar 后端，初版未通过）
 
 测量方法：`tools/bench.py`，`chunk_size=800, chunk_overlap=100`，Python 直调主仓 `RecursiveCharacterChunker`；Rust 经 `RustChunkingBridge(mode=on)` 走 stdio JSON IPC（release sidecar，持久进程，预热后计时）；Python 15 次、Rust 30 次，P50/P95 为最近秩分位。
 
@@ -57,3 +58,20 @@
 1. **性能门禁决策**：按路线图 §1.4 的触发条件，建议评估/落地 PyO3 进程内扩展（仅纯函数热点，sidecar 保留给后续检索内核）；备选：修订性能门禁口径或接受 IPC 现状后进入 Phase 2。未决策前不进入 Phase 2。
 2. 性能门禁通过（或经批准修订）后，按 §7 打阶段回滚 tag `phase-1-chunking-v0.1.0`。
 3. 推送远端并确认 GitHub Actions 全绿（含新增 Python 测试不受 CI 影响；CI 仅跑 cargo fmt/clippy/test/audit）。
+
+## 6. 路线图 §1.4 触发与后续更新（PyO3 进程内扩展，用户选定落地）
+
+2026-12-15 用户确认「落地 PyO3 进程内扩展」后，新增进程内后端并按其验收性能门禁：
+
+- **实现**：新增 `crates/pyext`（crate `openfic-pyo3`，模块名 `openfic_chunking_pyo3`，PyO3 0.24 + `abi3-py39`，`allow_threads` 释放 GIL 后调用 `openfic-chunking` 纯函数）；桥接新增 `OPENFIC_RUST_CHUNKING_BACKEND=sidecar|pyo3`（缺省 sidecar；pyo3 导入失败时记录回退原因并自动回退 sidecar，再失败降级 Python）；构建脚本 `tools/build_pyo3.ps1` 在 Windows 将 `target/release/openfic_chunking_pyo3.dll` 复制为 `bridge/_pyo3/openfic_chunking_pyo3.pyd`（已加入 `.gitignore`，不入库；本机无可用 maturin wheel，不走 maturin）。
+- **门禁变更**：性能门禁按后端分别验收——**PyO3 后端 P95 必须 ≤ Python**；sidecar 后端（stdio IPC）保留为进程隔离形态，不再作为分块性能门禁（与路线图 §1.4「IPC 占比 >20% 时再评估 PyO3」一致）。
+- **实测（`chunk_size=800, chunk_overlap=100`，Python 直调 vs `bench.py --backend pyo3` 含桥接，Python 15 次/Rust 30 次）**：
+
+| 文本字符数 | Python P50 / P95 (ms) | Rust(pyo3) P50 / P95 (ms) | P95 加速（Python/Rust） | 首调 (ms) |
+|---|---|---|---|---|
+| 5,003 | 0.087 / 0.094 | 0.062 / 0.079 | 1.18x ✅ | 0.10 |
+| 50,017 | 0.999 / 1.065 | 0.684 / 0.774 | 1.38x ✅ | 0.67 |
+| 200,024 | 3.661 / 3.835 | 2.583 / 2.748 | 1.40x ✅ | 2.82 |
+
+- **回归（双后端）**：`cargo fmt/clippy/test` 全绿（26 项）；`compare.py` 412/412；`ipc_fault_check.py` 15/15；`bridge/tests` 13 项（含同进程二次构造 pyo3 桥接不回退回归）；`bridge_shadow_check.py --backend sidecar|pyo3` 各 5/5（均打印真实 client 类型与回退原因）；`rollback_drill.py --backend sidecar|pyo3` 各 4/4（pyo3 分支验证扩展工作与缺失降级，扩展缺失场景用全新子进程验证，不用已缓存模块结论冒充）；`bench.py --backend pyo3` 通过、`--backend sidecar` 仍 FAIL（0.43x–0.51x，与 §2 一致）。
+- **结论更新**：P1-6 六项验收按 PyO3 后端口径**全部通过**；M1.5 达成，可进入 Phase 2。本地 PyO3 提交尚未推送，阶段 tag `phase-1-chunking-v0.1.0` 待推送后创建。

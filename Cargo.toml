@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/chunking", "crates/ipc", "crates/sidecar"]
+members = ["crates/chunking", "crates/ipc", "crates/sidecar", "crates/pyext"]
 
 [workspace.package]
 version = "0.1.0"

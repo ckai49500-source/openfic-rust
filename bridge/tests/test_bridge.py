@@ -184,6 +184,65 @@ class BridgeTestBase(unittest.TestCase):
         self.assertEqual(bridge.stats["fallbacks"], 1)
         self.assertEqual(bridge.stats["python_calls"], 1)
 
+    def test_pyo3_backend_matches_python_and_uses_pyo3_client(self):
+        # 仅当本地已构建 .pyd 时运行；构造中的 backend=pyo3 应挂到 Pyo3Client
+        from openfic_rust_bridge import Pyo3Client
+
+        bridge = RustChunkingBridge(
+            python_chunking=self.module,
+            mode="on",
+            backend="pyo3",
+        )
+        try:
+            self.assertIsInstance(bridge._client, Pyo3Client)
+        except AssertionError:
+            raise unittest.SkipTest("pyo3 扩展未构建（见 tools/build_pyo3.ps1）；跳过该用例")
+
+        with bridge:
+            for name, text, chunk_size, chunk_overlap in self.cases:
+                with self.subTest(case=name):
+                    self.assertEqual(
+                        bridge.split_text(text, chunk_size, chunk_overlap),
+                        self.python_chunks(text, chunk_size, chunk_overlap),
+                    )
+            stats = bridge.stats
+        self.assertEqual(stats["rust_ok"], len(self.cases))
+        self.assertEqual(stats["fallbacks"], 0)
+        self.assertEqual(stats["python_calls"], 0)
+
+    def test_on_missing_pyo3_without_sidecar_falls_back_to_python(self):
+        # pyo3 路径不存在且 sidecar 也缺失时，仍静默返回 Python 结果
+        missing_pyo3 = REPO_ROOT / "target" / "definitely-not-here-pyo3" / "openfic_chunking_pyo3.pyd"
+        missing_sidecar = REPO_ROOT / "target" / "definitely-not-here" / "openfic-sidecar.exe"
+        bridge = RustChunkingBridge(
+            python_chunking=self.module,
+            mode="on",
+            backend="pyo3",
+            pyo3_module_path=missing_pyo3,
+            sidecar_path=missing_sidecar,
+        )
+        # Pyo3Client 构造应失败 → 回退到 sidecar 客户端；chunk_split 再因文件缺失失败 → 回退 Python
+        self.assertEqual(bridge.split_text("abc", 2, 0), ["ab", "c"])
+        stats = bridge.stats
+        self.assertEqual(stats["fallbacks"], 1)
+        self.assertEqual(stats["python_calls"], 1)
+        bridge.close()
+
+    def test_pyo3_bridge_can_be_constructed_twice_in_same_process(self):
+        # 回归：同进程二次加载 .pyd 不应失败或静默回退 sidecar
+        from openfic_rust_bridge import Pyo3Client
+
+        first = RustChunkingBridge(python_chunking=self.module, mode="on", backend="pyo3")
+        second = RustChunkingBridge(python_chunking=self.module, mode="on", backend="pyo3")
+        try:
+            self.assertIsInstance(first._client, Pyo3Client)
+            self.assertIsInstance(second._client, Pyo3Client)
+            self.assertEqual(first.split_text("段落A内容\n\n段落B内容", 6, 3), ["段落A内容", "A内容段落B内容"])
+            self.assertEqual(second.split_text("段落A内容\n\n段落B内容", 6, 3), ["段落A内容", "A内容段落B内容"])
+        finally:
+            first.close()
+            second.close()
+
     def test_close_is_idempotent(self):
         bridge = RustChunkingBridge(python_chunking=self.module, mode="off")
         bridge.close()

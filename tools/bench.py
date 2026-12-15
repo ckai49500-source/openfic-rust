@@ -64,6 +64,7 @@ def main() -> None:
     parser.add_argument("--sizes", default="5000,50000")
     parser.add_argument("--chunk-size", type=int, default=800)
     parser.add_argument("--chunk-overlap", type=int, default=100)
+    parser.add_argument("--backend", choices=["sidecar", "pyo3"], default="sidecar")
     parser.add_argument("--py-iters", type=int, default=15)
     parser.add_argument("--rs-iters", type=int, default=30)
     parser.add_argument("--sidecar", default=None)
@@ -84,9 +85,9 @@ def main() -> None:
     sizes = [int(value) for value in args.sizes.split(",") if value.strip()]
     failures = []
 
-    print(f"chunk_size={args.chunk_size} chunk_overlap={args.chunk_overlap} sidecar={sidecar_path()}")
+    print(f"backend={args.backend} chunk_size={args.chunk_size} chunk_overlap={args.chunk_overlap} sidecar={sidecar_path() if args.backend == 'sidecar' else '-'}")
     with RustChunkingBridge(
-        python_chunking=module, mode="on", sidecar_path=sidecar_path(), timeout=10.0
+        python_chunking=module, mode="on", sidecar_path=sidecar_path(), timeout=10.0, backend=args.backend
     ) as bridge:
         for size in sizes:
             text = build_text(size)
@@ -124,7 +125,7 @@ def main() -> None:
             print(
                 f"[{'PASS' if ok else 'FAIL'}] chars={actual_chars} chunks={len(expected)} | "
                 f"python p50={py50:.3f}ms p95={py95:.3f}ms | "
-                f"rust+ipc p50={rs50:.3f}ms p95={rs95:.3f}ms | "
+                f"rust({args.backend}) p50={rs50:.3f}ms p95={rs95:.3f}ms | "
                 f"p95_speedup={py95 / rs95 if rs95 > 0 else float('inf'):.2f}x | first_call={startup_ms:.2f}ms"
             )
         stats = bridge.stats

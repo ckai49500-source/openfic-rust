@@ -3,14 +3,17 @@
 
 环境变量：
 - OPENFIC_RUST_CHUNKING：off（默认）| shadow | on；未知取值按 off 处理。
+- OPENFIC_RUST_CHUNKING_BACKEND：sidecar（默认）| pyo3。pyo3 为进程内扩展后端，
+  导入失败时自动回退 sidecar；仅设置 OPENFIC_RUST_PYO3 时同理（兼容旧写法）。
 - OPENFIC_RUST_SIDECAR：openfic-sidecar 可执行文件路径（缺省在仓库 target/release、target/debug 查找）。
+- OPENFIC_RUST_PYO3：pyo3 扩展模块路径（缺省在 bridge/_pyo3、仓库 target/release、target/debug 查找 openfic_chunking_pyo3*.pyd）。
 - OPENFIC_CHUNKING_PY：主仓 Python 分块实现路径（缺省为创作平台主仓默认路径）。
 - OPENFIC_RUST_SHADOW_LOG：可选，影子对比/降级事件的 JSONL 日志路径（只记录哈希与计数，不记录原文）。
 
 行为：
 - off：只调用 Python 实现，不启动 sidecar，行为与现状一致。
-- shadow：Python 结果为准；后台调用 Rust 做对比，差异/异常只计数与落日志，不影响返回值，不抛异常。
-- on：优先 Rust；sidecar 缺失、启动失败、超时、协议/响应错误时自动降级回 Python，不向上层泄漏异常。
+- shadow：Python 结果为准；调用所选 Rust 后端做对比，差异/异常只计数与落日志，不影响返回值，不抛异常。
+- on：优先所选 Rust 后端；缺失、启动失败、超时、协议/响应错误时自动降级回 Python，不向上层泄漏异常。
 """
 
 from __future__ import annotations
@@ -22,12 +25,15 @@ import os
 import threading
 from pathlib import Path
 
+from .pyo3_client import Pyo3Client, default_pyo3_module_path
 from .sidecar_client import SidecarClient, SidecarError
 
 __all__ = [
     "RustChunkingBridge",
     "SidecarClient",
     "SidecarError",
+    "Pyo3Client",
+    "default_pyo3_module_path",
     "load_python_chunking",
     "default_sidecar_path",
     "DEFAULT_CHUNKING_PY",
@@ -74,15 +80,38 @@ class RustChunkingBridge:
         timeout: float = 2.0,
         shadow_log_path=None,
         client=None,
+        backend=None,
+        pyo3_module_path=None,
     ) -> None:
         raw_mode = mode if mode is not None else os.environ.get("OPENFIC_RUST_CHUNKING", "off")
         normalized = str(raw_mode).strip().lower()
         self.mode = normalized if normalized in VALID_MODES else "off"
+        raw_backend = backend if backend is not None else os.environ.get("OPENFIC_RUST_CHUNKING_BACKEND", "")
+        self.backend = str(raw_backend).strip().lower()
+        if self.backend not in ("sidecar", "pyo3"):
+            self.backend = "pyo3" if self.backend == "" and os.environ.get("OPENFIC_RUST_PYO3") else "sidecar"
         self._module = python_chunking if python_chunking is not None else load_python_chunking()
         self._chunker_cls = self._module.RecursiveCharacterChunker
         self._sep_detector = getattr(self._module, "_detect_paragraph_sep", None)
         self.timeout = float(timeout)
-        self._client = client if client is not None else SidecarClient(sidecar_path or default_sidecar_path(), timeout=self.timeout)
+        self._sidecar_client = None
+        self._pyo3_client = None
+        self._client = client
+        if client is None:
+            if self.backend == "pyo3":
+                self._pyo3_load_error = None
+                try:
+                    self._pyo3_client = Pyo3Client(pyo3_module_path or default_pyo3_module_path())
+                    self._client = self._pyo3_client
+                except Exception as exc:
+                    # pyo3 不可用时回退 sidecar，保证既有行为不变；原因保留在实例上便于巡检
+                    self._pyo3_load_error = f"{type(exc).__name__}: {exc}"
+                    self._pyo3_client = None
+                    self._sidecar_client = SidecarClient(sidecar_path or default_sidecar_path(), timeout=self.timeout)
+                    self._client = self._sidecar_client
+            else:
+                self._sidecar_client = SidecarClient(sidecar_path or default_sidecar_path(), timeout=self.timeout)
+                self._client = self._sidecar_client
         log_env = os.environ.get("OPENFIC_RUST_SHADOW_LOG")
         log_path = shadow_log_path or log_env
         self._shadow_log = Path(log_path) if log_path else None

@@ -14,6 +14,7 @@
 | R4 | P1-4 IPC/sidecar | 协议故障注入（独立 Python 脚本驱动 sidecar：流水线、非法参数、坏帧/超大帧头、EOF、大报文、强杀） | 未发现协议缺陷 | 故障巡检 15/15 通过；Rust 协议集成测试 10 项通过 | 通过 |
 | R5 | P1-5 Python 桥接 | 端到端黑盒巡检（环境变量开关 + 真实 sidecar + 112 条语料统计影子差异与降级） | 执行测试时发现影子差异用例预期写反、stdout 未关闭 ResourceWarning（均已修）；复核未发现新问题 | 桥接单测 10 项通过；黑盒 5/5 场景通过（shadow_diffs=0、fallbacks=0） | 通过 |
 | R6 | P1-6 验收与回滚演练 | 全量回归复跑 + 回滚/崩溃/降级演练 + 文档状态核对（与 R5 正常路径影子统计不同） | 性能门禁未通过：Rust+IPC P95 慢于 Python 约 2 倍；定位并优化了 Rust 重复计数/重分配（纯计算已快约 3 倍），但 IPC 编解码+管道占端到端 84%–88%（>20% 触发 §1.4 PyO3 再评估） | 已出验收报告；其余 5 项通过；性能门禁未通过、M1.5 未达成，待用户决策 PyO3/豁免 | 不通过（仅性能门禁） |
+| R6-PyO3 | PyO3 进程内扩展（用户选定后回补 R6） | 后端显式巡检（`--backend pyo3|sidecar` 打印真实 client 类型与回退原因；扩展缺失用全新子进程验证；双后端全量回归） | ① `.dll` 需复制为 `.pyd` 才能 import；② 同进程二次 `exec_module` 同一扩展失败且被静默吞掉回退 sidecar（曾冒充 pyo3 结果）；③ drill/shadow 的 pyo3 期望未区分后端 | ① build 脚本改名复制并验证导入；② 加载器缓存模块 + 桥接记录 `_pyo3_load_error` + 双构造回归测试；③ 脚本按后端分支期望并重跑双后端全绿；bench pyo3 P95 快于 Python 1.18x–1.41x | 通过（PyO3 后端口径性能门禁通过） |
 
 ## 详细记录
 
@@ -86,3 +87,13 @@
   - **发现问题**：性能门禁未通过——IPC 编解码+管道占总耗时 84%–88%，即使 Rust 纯计算快约 3 倍，端到端 P95 仍劣化约 2 倍。
   - **处理结果**：如实记录为未通过，不修改门禁口径强行通过；按路线图 §1.4“IPC 传输占耗时 >20% 时再评估 PyO3”提交决策（PyO3 进程内扩展 / 修订门禁豁免）；未进入 Phase 2。
   - **是否通过**：**不通过（仅性能门禁未通过，其余 5 项通过）**。
+
+#### R6 回补 — PyO3 进程内扩展（用户选定落地后）
+
+- **执行内容**：新增 `crates/pyext`（PyO3 0.24 abi3-py39，模块 `openfic_chunking_pyo3`，`allow_threads` 调用纯函数）；桥接新增 `OPENFIC_RUST_CHUNKING_BACKEND=sidecar|pyo3`（缺省 sidecar；pyo3 不可用时记录 `_pyo3_load_error` 并回退 sidecar→Python）；`tools/build_pyo3.ps1` 将 Windows `.dll` 复制为 `bridge/_pyo3/*.pyd` 并验证导入；`tools/bench.py` 新增 `--backend`；`bridge_shadow_check.py`/`rollback_drill.py` 新增 `--backend` 并打印真实 client 类型；`.gitignore` 排除 `bridge/_pyo3/` 与 `*.pyd/*.dll`。本机无 maturin wheel（清华镜像无匹配分发），未走 maturin。
+- **复核巡检（回补后）**：
+  - **复核方法**：后端显式巡检——所有巡检脚本显式 `--backend` 并断言真实 client 类型，扩展缺失场景用全新子进程验证，两个后端分别跑全套回归。（与 R5 只查 sidecar 正常路径、R6 只查 sidecar 崩溃路径不同。）
+  - **检查项**：`cargo fmt/clippy/test`（26 项）；`compare.py` 412/412；`ipc_fault_check.py` 15/15；`bridge/tests` 13 项（含同进程两次构造 `backend="pyo3"` 均挂 `Pyo3Client` 的回归）；`bridge_shadow_check.py --backend sidecar|pyo3` 各 5/5（pyo3 侧 `client=Pyo3Client, load_error=None`）；`rollback_drill.py --backend sidecar|pyo3` 各 4/4；`bench.py --backend pyo3 --sizes 5000,50000,200000` 三规模 P95 快于 Python 1.18x–1.41x、`--backend sidecar` 仍 FAIL（0.43x–0.51x）。
+  - **发现问题**：① `build_pyo3.ps1` 只找 `.pyd`、Windows 产物为 `.dll`；② `load_pyo3_module` 对已加载模块二次 `exec_module` 失败且桥接静默回退 sidecar，曾使 `shadow(pyo3)/drill(pyo3)` 实际测到 sidecar；③ 缓存已加载扩展时，同进程「缺失」用例不再触发回退。
+  - **处理结果**：① 脚本回退 `.dll` 并改名为 `.pyd`；② 加载器缓存模块（已加载直接复用）+ 桥接记录回退原因 + 双构造回归测试；③ 缺失回退改为全新子进程验证（`OPENFIC_RUST_PYO3` 指向不存在路径时在子进程得到 `fallbacks=1` 且结果不变）；④ drill/shadow 按后端分支期望后双后端全绿。
+  - **是否通过**：通过（PyO3 后端口径下性能门禁通过，见 `docs/phase1-acceptance-report.md` §6）。
