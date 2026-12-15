@@ -31,6 +31,8 @@ CASES: dict[str, bytes] = {
     "cjk_emoji": "她笑了😂，說：「這樣也好。」\n門外傳來腳步聲🚶\n\n他沒有回頭。".encode("utf-8"),
     "trailing_whitespace": "第一段  \n\t第二段\t\n\n  第三段  ".encode("utf-8"),
     "blank_lines_only": "\n\n\n   \n\n".encode("utf-8"),
+    # 覆盖配置钳制：chunk_overlap(99) 超过 chunk_size(5)，Python 侧钳制为 chunk_size-1=4
+    "config_clamp": "段落一\n段落二".encode("utf-8"),
 }
 
 

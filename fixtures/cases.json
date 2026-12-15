@@ -10,6 +10,7 @@
     { "name": "overlap_boundary", "chunk_size": 6, "chunk_overlap": 3 },
     { "name": "cjk_emoji", "chunk_size": 30, "chunk_overlap": 5 },
     { "name": "trailing_whitespace", "chunk_size": 30, "chunk_overlap": 0 },
-    { "name": "blank_lines_only", "chunk_size": 20, "chunk_overlap": 0 }
+    { "name": "blank_lines_only", "chunk_size": 20, "chunk_overlap": 0 },
+    { "name": "config_clamp", "chunk_size": 5, "chunk_overlap": 99 }
   ]
 }

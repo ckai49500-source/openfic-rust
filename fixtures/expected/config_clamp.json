@@ -1,0 +1,11 @@
+{
+  "name": "config_clamp",
+  "chunk_size": 5,
+  "chunk_overlap": 99,
+  "input_sha256": "dfa6a3f6d764443316ae7b71d534ccd3c5aaa67f1f6634ba9c66855c2652e588",
+  "chunk_sha256": [
+    "1c3b563faadef35aed02ee38bef994436f46aa7942c6dc918bff6749f33ee410",
+    "5065c83e268026de051ea33700335a96be089c092c0fb0a657a2464cb25564db"
+  ],
+  "separator": "\n"
+}

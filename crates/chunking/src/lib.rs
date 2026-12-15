@@ -233,4 +233,93 @@ mod tests {
         assert_eq!(outcome.separator, "\n\n");
         assert_eq!(outcome.chunks, vec!["abc", "def", "ghi"]);
     }
+
+    fn split(text: &str, chunk_size: usize, chunk_overlap: usize) -> Vec<String> {
+        split_text(
+            text,
+            ChunkerConfig {
+                chunk_size,
+                chunk_overlap,
+            },
+        )
+        .chunks
+    }
+
+    #[test]
+    fn detects_separator_and_counts_code_points() {
+        assert_eq!(detect_paragraph_sep("a\n\nb"), "\n\n");
+        assert_eq!(detect_paragraph_sep("a\nb"), "\n");
+        assert_eq!(char_len("中文😀"), 3);
+        assert_eq!(char_len(""), 0);
+    }
+
+    #[test]
+    fn empty_or_whitespace_only_returns_no_chunks() {
+        assert!(split("", 800, 100).is_empty());
+        assert!(split("   \n\n\t\t", 800, 100).is_empty());
+    }
+
+    #[test]
+    fn short_text_returns_trimmed_single_chunk() {
+        let outcome = split_text(
+            "  前导空白段落内容  ",
+            ChunkerConfig {
+                chunk_size: 800,
+                chunk_overlap: 100,
+            },
+        );
+        assert_eq!(outcome.chunks, vec!["前导空白段落内容"]);
+        assert_eq!(outcome.separator, "\n");
+    }
+
+    #[test]
+    fn crlf_paragraphs_match_python() {
+        assert_eq!(
+            split("甲段\r\n乙段\r\n丙段", 40, 0),
+            vec!["甲段\r\n乙段\r\n丙段"]
+        );
+    }
+
+    #[test]
+    fn long_paragraph_splits_by_sentence_then_hard_splits() {
+        assert_eq!(
+            split("短句。第二个句子在这里！第三个？尾巴没有句号", 8, 0),
+            vec![
+                "短句。",
+                "第二个句子在这里",
+                "！",
+                "第三个？",
+                "尾巴没有句号"
+            ]
+        );
+        assert_eq!(
+            split("aaaa bbbb cccc dddd", 5, 2),
+            vec!["aaaa ", "bbbb ", "cccc ", "dddd"]
+        );
+    }
+
+    #[test]
+    fn overlap_boundary_matches_python() {
+        assert_eq!(
+            split("段落A内容\n\n段落B内容", 6, 3),
+            vec!["段落A内容", "A内容段落B内容"]
+        );
+        // chunk_overlap 超限时钳制为 chunk_size-1 = 4；上一块仅 3 字，尾部取整块后拼接
+        assert_eq!(
+            split("段落一\n段落二", 5, 99),
+            vec!["段落一", "段落一段落二"]
+        );
+    }
+
+    #[test]
+    fn hard_split_never_breaks_inside_multibyte_characters() {
+        assert_eq!(split("😀😀😀😀", 2, 0), vec!["😀😀", "😀😀"]);
+        assert_eq!(split("中文测试", 3, 0), vec!["中文测", "试"]);
+    }
+
+    #[test]
+    fn strips_like_python_including_control_whitespace() {
+        // Python str.strip() 视 U+001C..U+001F 为空白，Rust trim() 默认不包含。
+        assert_eq!(split("\u{1c}前导\u{1f}", 800, 100), vec!["前导"]);
+    }
 }

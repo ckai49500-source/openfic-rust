@@ -1,0 +1,48 @@
+# Phase 1 分轮执行与复核巡检记录（P1-1 ~ P1-6）
+
+> 范围：`docs/rust-migration-roadmap.md` §3.3 / `docs/phase1-chunking-ipc.md` §5 的 P1-1 ~ P1-6 六个子任务，按顺序逐轮执行。
+> 规则：每完成一轮，先用**与此前轮次不同**的复核方法巡检该轮结果，记录复核方法、检查项、发现问题、处理结果、是否通过；通过后才进入下一轮。
+> 环境：Windows 10 x64、cargo/rustc 1.100.1、Python 3.13.14、分支 `phase/1-chunking`；separator 采用原始输入口径（与 `tools/export_fixtures.py` 一致）。
+
+## 总览
+
+| 轮次 | 子任务 | 复核方法（与本轮执行/此前轮次的差异） | 发现问题 | 处理结果 | 是否通过 |
+|---|---|---|---|---|---|
+| R1 | P1-1 脚手架 | 干净克隆重建（仅用已提交内容在临时目录重新构建并跑 fmt/clippy/test） | 本机未装 cargo-audit；由远端 CI audit 证据补齐 | 无代码改动；核对 GitHub Actions 该提交 windows/linux 均 success | 通过 |
+| R2 | P1-2 语料与期望 | 独立重算 + 规则覆盖矩阵（不调用导出脚本，直接加载主仓 Python 重算哈希） | 黄金语料缺少配置钳制（chunk_overlap ≥ chunk_size）用例 | 新增 `config_clamp` 合成/期望用例并重导出，12 用例 golden 通过 | 通过（修复后） |
+| R3 | P1-3 分块移植 | 随机差分测试（400 随机 + 12 黄金，Rust CLI vs 主仓 Python 逐条比对） | 新增单测一处 overlap 预期写错；fmt 曾不合规 | 用 Python 实测修正断言；cargo fmt 后 fmt/clippy/test 全绿；412/412 一致 | 通过 |
+| R4 | P1-4 IPC/sidecar | 待填 | 待填 | 待填 | 待填 |
+| R5 | P1-5 Python 桥接 | 待填 | 待填 | 待填 | 待填 |
+| R6 | P1-6 验收与回滚演练 | 待填 | 待填 | 待填 | 待填 |
+
+## 详细记录
+
+### Round 1 — P1-1 脚手架
+
+- **执行内容**：`cargo metadata` 确认 workspace 3 个成员（openfic-chunking / openfic-ipc / openfic-sidecar）；本地实跑 `cargo fmt --all -- --check`（exit 0）、`cargo clippy --workspace --all-targets -- -D warnings`（exit 0）、`cargo test --workspace`（8 项全通过）；`git check-ignore` 确认 `target/` 被忽略、`Cargo.lock` 已入库。
+- **复核巡检（进入 R2 前）**：
+  - **复核方法**：干净克隆重建——`git clone --no-hardlinks` 到临时目录，仅基于已提交内容重新执行 fmt/clippy/test，检查提交状态可独立构建，且未跟踪文件不会进入构建。（与 R1 执行时在原工作区直接跑门禁的角度不同。）
+  - **检查项**：克隆 HEAD 为 `2477cc4`、克隆内不存在未跟踪的 `tools/push_via_api.py`、CRLF 语料 SHA-256 与 `input_sha256` 一致、fmt/clippy/test 全绿、构建后 git status 干净。
+  - **发现问题**：① 本机未安装 `cargo-audit`，本地无法执行 audit；② 无其他问题。
+  - **处理结果**：查询 GitHub Actions 该提交（`2477cc45f5739524511a8970dd6e83bc462fb1ed`）运行结果：`windows (fmt / clippy / test / audit)` success、`linux (build / test smoke)` success，补齐 audit 门禁证据；干净克隆 8 项测试全通过，CRLF 语料哈希 `8a16c9ab…db26` 与期望一致。
+  - **是否通过**：通过。
+
+### Round 2 — P1-2 语料与期望
+
+- **执行内容**：`tools/make_synthetic.py --out <临时目录>` 重新生成 11 个合成语料；在临时 fixtures 目录（复制 cases.json + synthetic）运行 `tools/export_fixtures.py` 重新导出 11 个期望文件；与仓库现有文件逐字节 SHA-256 比对，全部一致；cases/synthetic/expected 三类文件集合一致。
+- **复核巡检（进入 R3 前）**：
+  - **复核方法**：独立重算 + 规则覆盖矩阵——不调用 `export_fixtures.py`，直接加载主仓 `chunking.py` 按 cases 参数重算每个分块哈希与输入哈希，校验 JSON 字段集合与元数据一致性，并用脚本统计文档 §2 每条行为规则的语料覆盖。（与 R2 执行时“重跑生成器 + 字节比对”的角度不同。）
+  - **检查项**：expected JSON 键集合（name/chunk_size/chunk_overlap/input_sha256/chunk_sha256/separator）、name 与参数匹配 cases.json、input_sha256 按原始字节重算、chunk_sha256 用主仓 Python 重算、separator 按原始输入重算、12 项规则覆盖矩阵。
+  - **发现问题**：11 项规则有覆盖；`配置钳制（chunk_overlap >= chunk_size / chunk_size <= 0）` 为 MISS（仅有 Rust 单测，无黄金语料）。
+  - **处理结果**：在 `tools/make_synthetic.py` 的 CASES 与 `fixtures/cases.json` 新增 `config_clamp`（文本 `段落一\n段落二`，chunk_size=5，chunk_overlap=99），重新运行生成器与导出脚本得到 `fixtures/synthetic/config_clamp.txt` 与 `fixtures/expected/config_clamp.json`；`cargo test --workspace` 12 用例 golden 通过。
+  - **是否通过**：通过（修复覆盖缺口后）。
+
+### Round 3 — P1-3 分块移植
+
+- **执行内容**：为 `crates/chunking` 补齐 8 个单元测试（分隔符/码点计数、空或纯空白、短文本整段返回、CRLF、长段按句切+硬切、overlap 边界与配置钳制、多字节字符硬切不拆分、Python `strip()` 含 U+001C–U+001F 空白口径），加上原有 2 个共 10 项；`cargo fmt --all`、`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 全绿。
+- **复核巡检（进入 R4 前）**：
+  - **复核方法**：随机差分测试——固定种子 20261215 生成 400 条随机语料（含中英文、句读标点、emoji、CRLF、单/双换行、首尾空白，随机 chunk_size 0~80 与 chunk_overlap 0~99 含超限钳制）+ 12 条黄金用例，经 Rust `split_cli` 子进程（`cargo run -p openfic-chunking --example split_cli`）与主仓 `RecursiveCharacterChunker` 逐条比较 `chunks` 与 `separator`。（与 R2 的固定语料独立重算 + 覆盖矩阵、R3 执行的单测角度不同。）
+  - **检查项**：412 条用例的 chunks 顺序与内容完全一致、separator 一致、Rust CLI 无解析错误/无响应、fmt/clippy 回归。
+  - **发现问题**：① 新增单测初版把 overlap 超限期望误写为 `["段落一","落一段落二"]`（实际上一块仅 3 字，尾部取整块，主仓 Python 实测为 `["段落一","段落一段落二"]`）；② 编辑后 `cargo fmt --check` 一度 exit 1。
+  - **处理结果**：按主仓 Python 实测修正断言并 `cargo fmt --all`，fmt check 回归 0；`python tools/compare.py` 输出 `OK: 412/412 cases matched`；clippy 回归 0。
+  - **是否通过**：通过。
