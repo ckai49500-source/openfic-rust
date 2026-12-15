@@ -4,6 +4,7 @@
 //! - VAD 参数 min_silence=0.4 / min_speech=0.1 / max_speech=25，sample_rate=16000，num_threads=2；
 //! - 按 512 采样直喂 VAD，每帧后 drain；首段回补 segment.start 前 3200 采样（还原冷启动迟检）；
 //! - 每段离线识别后 strip，空段丢弃，最终以空格拼接。
+//!
 //! 识别器与 VAD 每次调用新建（与主仓「一次录音一进程」的隔离语义一致），音频只在内存中。
 
 use std::path::Path;
