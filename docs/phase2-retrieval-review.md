@@ -3,7 +3,7 @@
 > 范围：路线图 §3.4 Phase 2 — sidecar 接管 LanceDB 目录读写、向量+FTS 混合检索；嵌入/重排仍由 Python 提供（已决策），Rust 通过协议接收向量；验收按 §4「查询级一致 + 召回容忍」：Recall@10 ≥ 0.9、分数相对误差 ≤ 1%、边界一致、索引参数显式入契约。
 > 环境：Windows 10 x64、cargo/rustc 1.100.1、Python 参照环境 `.venv-p2ref`（Python 3.13.14 + lancedb 0.33.0 + pyarrow 24.0.0）；主仓 backend/.venv 的 uv trampoline 已失效，本轮未修改主仓。
 > Rust 侧锁定 lancedb 0.33.0 / Lance 9（与 Python 0.33.0 同格式线），Arrow 58.4.2。
-> 基线口径（重要）：Python 基线为独立 venv-p2ref（lancedb 0.33.0）+ 验收脚本按主仓 ranking.py 重写的检索函数；未直调主仓 LanceDBRetrievalEngine / RetrievalQueryBuilder（主仓 .venv 已失效）。语料仅 6 行、4 条查询，Recall@K 与性能数字只在此小语料范围内成立，不外推到真实章节库。
+> 基线口径（重要）：小语料部分为独立 venv-p2ref（lancedb 0.33.0）+ 脚本按主仓 ranking.py 重写；真实语料部分已补直调（见文末）。真实数据为桌面端验证项目 3 章（每章 3689 字、同一验证文本重复 3 次，sha16=c62d97a10b6b552f），非多章异质正文；嵌入用确定性 512 维 stub，只验收排序/RRF/过滤一致性，不验收语义召回。
 
 ## 复核总览
 
@@ -43,4 +43,17 @@
 ## 验收结论
 
 - §3.4 交付物达成：sidecar 经 retrieval.ensure/search 接管目录读写（向量由 Python 提供、重排仍在 Python 融合后处理），表结构与索引参数与主仓一致，vector/bm25/hybrid 与 RRF 保序融合口径一致。
-- §5.2 六项（小语料 6 行/4 查询，Python 基线为脚本按 ranking.py 重写、非直调主仓 engine）：Recall@K=1.0 且容差违规 0、影子差异 0、性能不劣（复跑 P95 Rust 7.01 < Python 8.70 ms；首跑 7.18 < 9.12 ms）、off 零 Rust 调用（python_calls=4 且 rust_ok/errors/fallbacks=0）、异常自动降级不泄漏、回滚（on→off 切回一致 + 缺失降级 + 进程存活）。真实章节库上的 Recall/性能仍需另行验证。
+- §5.2 六项（小语料直调见文末真实语料补跑）：Recall@K=1.0 且容差违规 0、影子差异 0、性能不劣（复跑 P95 Rust 7.01 < Python 8.70 ms；首跑 7.18 < 9.12 ms）、off 零 Rust 调用（python_calls=4 且 rust_ok/errors/fallbacks=0）、异常自动降级不泄漏、回滚（on→off 切回一致 + 缺失降级 + 进程存活）。真实异质多章库的 Recall/性能仍需在正式稿件上另行验证。
+
+## 真实语料直调复核（2026-12-15 补跑）
+
+| 项 | 内容 |
+|---|---|
+| 数据来源 | 桌面端验证项目：3 章 × 3689 字（同一验证文本重复，sha16 均为 c62d97a10b6b552f），共索引 18 个分块（每章 6 块，实测 count_rows=18）；只读复制（sqlite backup）到 `.tmp/realshadow`，原库只读未改 |
+| 直调方式 | importlib 按路径直 load 主仓 engine/query/ranking/codec/naming/validation/types/chunking/table_schema（仅 ValidationError、RerankClient 注解桩），不经 app 包 __init__；类为真实主仓 LanceDBRetrievalEngine（engine.py） |
+| 嵌入 | 确定性 512 维 stub（BAAI/bge-small-zh-v1.5 模型卡同维度），Python 索引/查询与 Rust sidecar 三方同向量；只验排序/RRF/过滤一致性，不验语义召回 |
+| hybrid | Recall@K=1.0，分数违规 0（Python 5 / Rust 5） |
+| vector | Recall@K=1.0，违规 0（5 / 5） |
+| bm25 | Recall@K=1.0（空结果双边一致，0 / 0；查询词在该验证文本中无 ngram 命中） |
+| 结论 | 真实标题/前缀/过滤字段路径下，Python engine 与 Rust sidecar 结果一致；重复文本使该结论不能外推为异质多章召回质量 |
+
