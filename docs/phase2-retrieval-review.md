@@ -3,6 +3,7 @@
 > 范围：路线图 §3.4 Phase 2 — sidecar 接管 LanceDB 目录读写、向量+FTS 混合检索；嵌入/重排仍由 Python 提供（已决策），Rust 通过协议接收向量；验收按 §4「查询级一致 + 召回容忍」：Recall@10 ≥ 0.9、分数相对误差 ≤ 1%、边界一致、索引参数显式入契约。
 > 环境：Windows 10 x64、cargo/rustc 1.100.1、Python 参照环境 `.venv-p2ref`（Python 3.13.14 + lancedb 0.33.0 + pyarrow 24.0.0）；主仓 backend/.venv 的 uv trampoline 已失效，本轮未修改主仓。
 > Rust 侧锁定 lancedb 0.33.0 / Lance 9（与 Python 0.33.0 同格式线），Arrow 58.4.2。
+> 基线口径（重要）：Python 基线为独立 venv-p2ref（lancedb 0.33.0）+ 验收脚本按主仓 ranking.py 重写的检索函数；未直调主仓 LanceDBRetrievalEngine / RetrievalQueryBuilder（主仓 .venv 已失效）。语料仅 6 行、4 条查询，Recall@K 与性能数字只在此小语料范围内成立，不外推到真实章节库。
 
 ## 复核总览
 
@@ -14,6 +15,7 @@
 | 影子模式 | tools/retrieval_acceptance.py：真实 release sidecar + Python 直调，4 查询 | shadow_checked=4, shadow_diffs=0, avg_recall_at_k=1.0 | 通过 |
 | Top-K 与分数容差 | on 模式 4 查询 compare_hits（容差 1%） | Recall@K=1.0、违规=0 | 通过 |
 | 故障注入与降级 | 缺失表/坏 mode/sidecar 缺失 | Rust 只回 retrieval_error/invalid_params，fallbacks=1 静默回 Python，health=ok | 通过 |
+| off 与开关切回 | off（sidecar 缺失）4 查询 + on→off 同批对照 Python | off: python_calls=4, rust_ok=0, rust_errors=0, fallbacks=0；on/off 与 Python 逐条 id 一致 | 通过 |
 | 性能 | 同语料同参数、热身后各 15 次 | Python P50 7.37/P95 9.12 ms，Rust P50 6.26/P95 7.18 ms，不劣于基线 | 通过 |
 | 依赖审计 | OSV 全 lockfile（528 包）+ CI cargo audit --ignore | arrow-data RUSTSEC-2026-0442 已随 58.4.2 修复；5 条 unmaintained 无修复版，CI 逐条忽略 | 通过（变更见下） |
 | clippy（CI） | 本地 cargo-clippy 子进程不继承 --config 且离线缺 ahash，未跑通；改由 CI windows job 验证 | 提交 89bfdf2 双 CI 全绿（windows fmt/clippy/test/audit=success、linux success） | 通过（CI 结论） |
@@ -41,4 +43,4 @@
 ## 验收结论
 
 - §3.4 交付物达成：sidecar 经 retrieval.ensure/search 接管目录读写（向量由 Python 提供、重排仍在 Python 融合后处理），表结构与索引参数与主仓一致，vector/bm25/hybrid 与 RRF 保序融合口径一致。
-- §5.2 六项：Recall@K=1.0 且容差违规 0、影子差异 0、性能不劣（P95 7.18 < 9.12 ms）、off 零 Rust 调用、异常自动降级不泄漏、回滚演练通过（开关切回 + 缺失降级 + 进程存活）。
+- §5.2 六项（小语料 6 行/4 查询，Python 基线为脚本按 ranking.py 重写、非直调主仓 engine）：Recall@K=1.0 且容差违规 0、影子差异 0、性能不劣（复跑 P95 Rust 7.01 < Python 8.70 ms；首跑 7.18 < 9.12 ms）、off 零 Rust 调用（python_calls=4 且 rust_ok/errors/fallbacks=0）、异常自动降级不泄漏、回滚（on→off 切回一致 + 缺失降级 + 进程存活）。真实章节库上的 Recall/性能仍需另行验证。

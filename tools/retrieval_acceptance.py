@@ -325,6 +325,31 @@ def main() -> None:
         print(f"[FAIL] sidecar 缺失降级 :: {exc!r}")
         failures.append("missing-sidecar")
 
+    # 5b) off 模式零 Rust 调用 + on→off 切回一致（§5.2 检索口径，区别于 Phase 1 分块桥接）
+    try:
+        missing_sidecar = str(REPO_ROOT / "target" / "definitely-missing" / "openfic-sidecar.exe")
+        with RetrievalShadowBridge(python_search, mode="on", sidecar_path=str(sidecar), timeout=30.0) as b_on:
+            on_out = [b_on.search(base_params(q)) for q in queries]
+        with RetrievalShadowBridge(python_search, mode="off", sidecar_path=missing_sidecar, timeout=10.0) as b_off:
+            off_out = [b_off.search(base_params(q)) for q in queries]
+            off_stats = b_off.stats
+        exp_out = [python_search(base_params(q)) for q in queries]
+        same_ids = lambda a, b: [h["chunk_id"] for h in a] == [h["chunk_id"] for h in b]
+        ok = (
+            all(same_ids(o, e) for o, e in zip(on_out, exp_out))
+            and all(same_ids(o, e) for o, e in zip(off_out, exp_out))
+            and off_stats["python_calls"] == len(queries)
+            and off_stats["rust_ok"] == 0
+            and off_stats["rust_errors"] == 0
+            and off_stats["fallbacks"] == 0
+        )
+        print(f"[{'PASS' if ok else 'FAIL'}] off 零 Rust 调用且 on→off 切回一致 :: stats={off_stats}")
+        if not ok:
+            failures.append("off-switchback")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[FAIL] off/切回 :: {exc!r}")
+        failures.append("off-switchback")
+
     # 6) 性能门禁：Python 直调 lancedb vs Rust sidecar（同语料/同参数，热身后各 15 次，只计检索函数）
     try:
         import math
