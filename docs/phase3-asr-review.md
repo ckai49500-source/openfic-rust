@@ -30,11 +30,11 @@
 ## 已知边界（不记为已验证）
 
 - 299s 帧仅证明 base64 载荷未超 16 MiB 帧上限并回 `asr_not_ready`，没有实证 299s 真实长音频转写；长音频上限由桥接层 300s 校验先行兜底。
-- 版本错位为既定取舍：Rust 2.0.4 与 Python 1.13.8 在两段测试音频上文本/段数等价、RTF 不劣（zh 0.273<0.289、en 0.214<0.223），但不等价于全版本全语料等价；后续如需同版本对照，另建 Python 2.0.4 环境复跑本脚本。若后续在真实录音上出现文本/段分歧，应先按版本差异归因（VAD 切段或解码差异），不得记为等价通过。
+- 版本错位为既定取舍：Rust 2.0.4 与 Python 1.13.8 在两段测试音频上文本/段数等价、RTF 噪声内不劣（20 轮配对中位 zh 0.272 vs 0.278、en 0.219 vs 0.220），但不等价于全版本全语料等价；后续如需同版本对照，另建 Python 2.0.4 环境复跑本脚本。若后续在真实录音上出现文本/段分歧，应先按版本差异归因（VAD 切段或解码差异），不得记为等价通过。
 - 测试音频仅 5.59s/7.15s 两段官方样例（中/英），日/韩/粤语与多段长音频未覆盖。
 
-## 验收结论（待双 CI 确认后封口）
+## 验收结论（已封口）
 
 - §3.5 交付物：`crates/asr` 封装 sherpa-onnx SenseVoice+VAD，sidecar 暴露 `asr.transcribe`/`asr.status`，Python `AsrShadowBridge` 提供 off/shadow/on 与自动降级；音频仅经内存 base64 PCM 传递，不落盘。
-- 本地证据：协议测试 13 项、ASR 单测 2 项、Python 影子单测 9 项、真实语音逐段等价（双边哈希一致）、release RTF 不劣于基线（zh 0.273<0.289、en 0.214<0.223）。
-- 状态：本地验收通过（见上表 release 实测行），双 CI（windows fmt/clippy/test/audit + linux build/test）验证中；CI 全绿后将路线图 M3 标记达成并在本节补记结论。
+- 本地证据：协议测试 13 项、ASR 单测 2 项、Python 影子单测 9 项、真实语音逐段等价（双边哈希一致）、release RTF 噪声内不劣于基线（20 轮配对中位 zh 0.272 vs 0.278、en 0.219 vs 0.220）。
+- 状态：✅ 验收通过。双 CI 已确认全绿（run 49521778443，HEAD `61fdb05`）：windows fmt/clippy/test/audit=success、linux build/test=success；CI 未设置 `SHERPA_ONNX_ARCHIVE_DIR`，sherpa-onnx-sys 2.0.4 在双 job 均成功拉取并构建静态库，原生库来源已验证。路线图 M3 标记为已达成。
