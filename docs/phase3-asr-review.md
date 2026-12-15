@@ -37,4 +37,4 @@
 
 - §3.5 交付物：`crates/asr` 封装 sherpa-onnx SenseVoice+VAD，sidecar 暴露 `asr.transcribe`/`asr.status`，Python `AsrShadowBridge` 提供 off/shadow/on 与自动降级；音频仅经内存 base64 PCM 传递，不落盘。
 - 本地证据：协议测试 13 项、ASR 单测 3 项、Python 影子单测 9 项、真实语音逐段等价（release 实测：双侧非空段数与逐段 sha256 逐位一致，zh 1 段、en 2 段）、release RTF 噪声内不劣于基线（20 轮配对中位 zh 0.272 vs 0.278、en 0.219 vs 0.220）。
-- 状态：🔄 验证中。旧提交 `61fdb05` 双 CI 已确认全绿（run 49521778443）：windows fmt/clippy/test/audit=success、linux build/test=success，CI 未设置 `SHERPA_ONNX_ARCHIVE_DIR` 时 sherpa-onnx-sys 2.0.4 在双 job 均成功拉取并构建静态库。但逐段哈希补强后 HEAD 为 `81ba2bd`（新增 sha2/hex 与 Cargo.lock），其双 CI 待确认；全绿后将本节与路线图 M3 更新为最终提交与 run id。
+- 状态：✅ 验收通过。最终代码提交 `7065231`（含逐段 sha256 字段 sha2/hex、Cargo.lock 与格式化修复）双 CI 已确认全绿（run 49532045738）：windows fmt/clippy/test/audit=success、linux build/test=success；CI 未设置 `SHERPA_ONNX_ARCHIVE_DIR` 时 sherpa-onnx-sys 2.0.4 在双 job 均成功拉取并构建静态库，原生库来源已验证。路线图 M3 标记为已达成。
