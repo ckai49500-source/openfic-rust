@@ -16,7 +16,7 @@
 | 故障注入与降级 | 缺失表/坏 mode/sidecar 缺失 | Rust 只回 retrieval_error/invalid_params，fallbacks=1 静默回 Python，health=ok | 通过 |
 | 性能 | 同语料同参数、热身后各 15 次 | Python P50 7.37/P95 9.12 ms，Rust P50 6.26/P95 7.18 ms，不劣于基线 | 通过 |
 | 依赖审计 | OSV 全 lockfile（528 包）+ CI cargo audit --ignore | arrow-data RUSTSEC-2026-0442 已随 58.4.2 修复；5 条 unmaintained 无修复版，CI 逐条忽略 | 通过（变更见下） |
-| 本地 clippy | 子进程不继承 --config 且离线缺 ahash，本地未跑通 | 以 CI windows clippy 为准 | 交 CI |
+| clippy（CI） | 本地 cargo-clippy 子进程不继承 --config 且离线缺 ahash，未跑通；改由 CI windows job 验证 | 提交 89bfdf2 双 CI 全绿（windows fmt/clippy/test/audit=success、linux success） | 通过（CI 结论） |
 
 ## 发现的问题与处理
 
@@ -30,12 +30,13 @@
 | 6 | Arrow 58.3.0 命中 RUSTSEC-2026-0442 | 家族升级 58.4.2，双读复验 |
 | 7 | cargo audit --config 不存在（0.23 只认 --ignore 与 ./.cargo/audit.toml） | CI 改逐条 --ignore，根目录 audit.toml 已删除 |
 | 8 | 验收脚本以未抛错误判缺失表故障 | 改判 fallbacks>=1，复跑 SUMMARY: OK |
+| 9 | protocol.rs 新增 retrieval_error_keeps_connection_alive 缺 #[test]，CI clippy 报 dead-code（6971429 windows 失败） | 补 #[test] 后提交 89bfdf2，本地 12 项协议测试通过，双 CI 复验全绿 |
 
 ## 门禁变更（需知悉）
 
 - 审计忽略：CI 逐条忽略 5 条 unmaintained — RUSTSEC-2026-0555(chrono-tz)、RUSTSEC-2026-0543(chrono)、RUSTSEC-2026-0542(humantime)、RUSTSEC-2024-0436(paste)、RUSTSEC-2024-0449(unsafe-libyaml)。无修复版本；真实漏洞仍失败。
 - protoc：双 job 新增 taiki-e/install-action@protoc（lance-encoding/lance-file 构建必需）。
-- 本地 clippy 未跑通，不以本地结论冒充；以 CI 为准。
+- 本地 clippy 未跑通（环境限制），以 CI windows clippy 结果为准；提交 89bfdf2 已确认 success。
 
 ## 验收结论
 

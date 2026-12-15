@@ -136,7 +136,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 - 交付物：sidecar 接管 LanceDB 目录读写、向量 + FTS 混合检索、重排批处理；表结构与索引参数与主仓一致；查询构造/过滤/排序/校验/编解码 Rust 实现。
 - 嵌入/重排：**首期仍由 Python 提供向量**（已决策），Rust 通过协议接收向量。
 - 验收：索引双读互操作（Python 写→Rust 读，Rust 写→Python 读）；Top-K 重合度与分数容差达标（见 §4）；故障注入自动降级。
-- **【待确认】** 索引目录归属（Rust 独占 or 双读互操作）——当前按"双读互操作"执行。
+- **【待确认】** 索引目录归属（Rust 独占 or 双读互操作）——当前按"双读互操作"执行。**状态：✅ 已完成（2026-12-15，提交 b53f513/6971429/89bfdf2，双 CI 全绿，详见 docs/phase2-retrieval-review.md）**：Python lancedb 0.33.0/Lance 9 与 Rust lancedb 0.33 双读互操作，Recall@K=1.0、容差违规 0、故障自动降级、P95 不劣于基线。
 
 ### 3.5 Phase 3：ASR 外壳
 - 交付物：Rust 进程封装 sherpa-onnx（模型下载/缓存、VAD、识别），协议暴露。
@@ -228,7 +228,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
 | M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
-| M2 | 检索一致性达标 + 自动降级验证通过 | ⬜ |
+| M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md） |
 | M3 | ASR 结果等价，独立启停可用 | ⬜ |
 | M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |
 | M5 | 插件沙箱能力/配额/审计生效，Python 插件零改动可用 | ⬜ |
