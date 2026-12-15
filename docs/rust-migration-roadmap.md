@@ -227,7 +227,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.2 | 分块与 Python 逐块等价（单测 + 语料） | ✅ 已达成 |
 | M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
-| M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；本地提交待推送后打 `phase-1-chunking-v0.1.0` tag） |
+| M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
 | M2 | 检索一致性达标 + 自动降级验证通过 | ⬜ |
 | M3 | ASR 结果等价，独立启停可用 | ⬜ |
 | M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |

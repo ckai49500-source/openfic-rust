@@ -74,4 +74,4 @@
 | 200,024 | 3.661 / 3.835 | 2.583 / 2.748 | 1.40x ✅ | 2.82 |
 
 - **回归（双后端）**：`cargo fmt/clippy/test` 全绿（26 项）；`compare.py` 412/412；`ipc_fault_check.py` 15/15；`bridge/tests` 13 项（含同进程二次构造 pyo3 桥接不回退回归）；`bridge_shadow_check.py --backend sidecar|pyo3` 各 5/5（均打印真实 client 类型与回退原因）；`rollback_drill.py --backend sidecar|pyo3` 各 4/4（pyo3 分支验证扩展工作与缺失降级，扩展缺失场景用全新子进程验证，不用已缓存模块结论冒充）；`bench.py --backend pyo3` 通过、`--backend sidecar` 仍 FAIL（0.43x–0.51x，与 §2 一致）。
-- **结论更新**：P1-6 六项验收按 PyO3 后端口径**全部通过**；M1.5 达成，可进入 Phase 2。推送后 Windows CI 首次在 `audit` 步骤失败，根因为 pyo3 0.24.2 命中 RUSTSEC-2026-0176/0177；升级至 0.29.3 并适配 `detach` 后重新推送，提交 `2153ee8` 的 windows（fmt/clippy/test/audit）与 linux 冒烟均 success。阶段 tag `phase-1-chunking-v0.1.0` 指向最终验证提交。
+- **结论更新**：P1-6 六项验收按 PyO3 后端口径**全部通过**；M1.5 达成，可进入 Phase 2。推送后 Windows CI 首次在 `audit` 步骤失败，根因为 pyo3 0.24.2 命中 RUSTSEC-2026-0176/0177；升级至 0.29.3 并适配 `detach` 后重新推送，提交 `2153ee8` 的 windows（fmt/clippy/test/audit）与 linux 冒烟均 success。阶段 tag `phase-1-chunking-v0.1.0` 已通过 Git Data API 创建并校验：远端 tag 对象 `fac33c1b…` 解析到提交 `b0c63ef`（当前分支 HEAD，双 CI 已绿）；本地同名 tag 仅 tagger/时间头不同、目标提交相同。
