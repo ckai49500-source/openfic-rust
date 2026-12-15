@@ -154,6 +154,9 @@ pub struct AsrTranscribeResponse {
     pub elapsed_ms: f64,
     pub audio_seconds: f64,
     pub segments: usize,
+    /// 每段 strip 后文本的 sha256 十六进制（逐段等价证据；旧构建缺省为空）。
+    #[serde(default)]
+    pub segment_sha256: Vec<String>,
 }
 
 /// `asr.status` 入参（与 transcribe 共用路径字段，pcm 可缺省）。

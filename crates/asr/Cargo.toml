@@ -7,7 +7,9 @@ license.workspace = true
 rust-version = "1.91"
 
 [dependencies]
+hex = "0.4"
 serde.workspace = true
+sha2 = "0.10"
 sherpa-onnx = "=2.0.4"
 thiserror = "2"
 

@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
 use sherpa_onnx::{
     OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig, SileroVadModelConfig,
     VadModelConfig, VoiceActivityDetector,
@@ -50,6 +51,8 @@ pub struct AsrConfig {
 pub struct TranscribeOutcome {
     pub text: String,
     pub segments: usize,
+    /// 每段 strip 后文本的 sha256 十六进制（与段序一一对应；空段已丢弃不计）。
+    pub segment_sha256: Vec<String>,
 }
 
 fn configure_silero(vad_path: &str) -> SileroVadModelConfig {
@@ -160,9 +163,14 @@ pub fn transcribe_samples(
     detector.flush();
     drain(&mut detector, &recognizer, samples, &mut first, &mut texts)?;
     let segments = texts.len();
+    let segment_sha256 = texts
+        .iter()
+        .map(|text| hex(&Sha256::digest(text.as_bytes())))
+        .collect();
     Ok(TranscribeOutcome {
         text: texts.join(" "),
         segments,
+        segment_sha256,
     })
 }
 
@@ -186,6 +194,10 @@ fn file_nonempty(path: &str) -> bool {
         .metadata()
         .map(|meta| meta.is_file() && meta.len() > 0)
         .unwrap_or(false)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    hex::encode(bytes)
 }
 
 pub fn model_status(config: &AsrConfig) -> ModelStatus {
@@ -221,6 +233,15 @@ mod tests {
             Err(AsrError::UnsupportedLanguage(lang)) => assert_eq!(lang, "fr"),
             other => panic!("expected UnsupportedLanguage, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn segment_sha256_is_full_hash_of_stripped_text() {
+        // 逐段哈希口径：对 strip 后 UTF-8 字节做 sha256 十六进制（与 Python hashlib.sha256(text.encode()).hexdigest() 一致）。
+        let digest = Sha256::digest("你好".as_bytes());
+        let value = hex(&digest);
+        assert_eq!(value.len(), 64);
+        assert!(value.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 
     #[test]

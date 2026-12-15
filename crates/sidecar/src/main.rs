@@ -187,6 +187,7 @@ fn dispatch_asr_transcribe(params: Value) -> Result<Value, (&'static str, String
         elapsed_ms,
         audio_seconds,
         segments: outcome.segments,
+        segment_sha256: outcome.segment_sha256,
     })
     .map_err(|err| ("internal_error", err.to_string()))
 }
