@@ -141,7 +141,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 ### 3.5 Phase 3：ASR 外壳
 - 交付物：Rust 进程封装 sherpa-onnx（模型下载/缓存、VAD、识别），协议暴露。
 - 验收：同音频逐段识别结果等价；RTF 不劣于基线；可独立启停。
-- **状态：🔄 验证中（逐段哈希补强提交 81ba2bd 双 CI 待确认；旧提交 61fdb05 双 CI 全绿 run 49521778443，详见 docs/phase3-asr-review.md）**：`crates/asr` + sidecar `asr.transcribe`/`asr.status`；真实语音 zh/en 逐段等价（release 实测双侧非空段数与逐段 sha256 逐位一致），release RTF 20 轮配对中位 zh 0.272 vs 0.278、en 0.219 vs 0.220，差异在噪声内、不劣于基线；版本错位为既定取舍（Rust sherpa-onnx 2.0.4 修复 zip 审计问题 vs Python 基线 1.13.8，在两段音频上实测等价）。
+- **状态：✅ 已完成（2026-12-15，最终提交 7065231 双 CI 全绿 run 49532045738，详见 docs/phase3-asr-review.md）**：`crates/asr` + sidecar `asr.transcribe`/`asr.status`；真实语音 zh/en 逐段等价（release 实测双侧非空段数与逐段 sha256 逐位一致），release RTF 20 轮配对中位 zh 0.272 vs 0.278、en 0.219 vs 0.220，差异在噪声内、不劣于基线；版本错位为既定取舍（Rust sherpa-onnx 2.0.4 修复 zip 审计问题 vs Python 基线 1.13.8，在两段音频上实测等价）。
 
 ### 3.6 Phase 4：后台运行时
 - 交付物：Rust 监督器 + worker（队列、重试、退避、崩溃隔离、资源配额），替换 ZMQ 编排层；任务定义与业务逻辑仍在 Python。
