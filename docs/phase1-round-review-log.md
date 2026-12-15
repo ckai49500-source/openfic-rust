@@ -12,7 +12,7 @@
 | R2 | P1-2 语料与期望 | 独立重算 + 规则覆盖矩阵（不调用导出脚本，直接加载主仓 Python 重算哈希） | 黄金语料缺少配置钳制（chunk_overlap ≥ chunk_size）用例 | 新增 `config_clamp` 合成/期望用例并重导出，12 用例 golden 通过 | 通过（修复后） |
 | R3 | P1-3 分块移植 | 随机差分测试（400 随机 + 12 黄金，Rust CLI vs 主仓 Python 逐条比对） | 新增单测一处 overlap 预期写错；fmt 曾不合规 | 用 Python 实测修正断言；cargo fmt 后 fmt/clippy/test 全绿；412/412 一致 | 通过 |
 | R4 | P1-4 IPC/sidecar | 协议故障注入（独立 Python 脚本驱动 sidecar：流水线、非法参数、坏帧/超大帧头、EOF、大报文、强杀） | 未发现协议缺陷 | 故障巡检 15/15 通过；Rust 协议集成测试 10 项通过 | 通过 |
-| R5 | P1-5 Python 桥接 | 待填 | 待填 | 待填 | 待填 |
+| R5 | P1-5 Python 桥接 | 端到端黑盒巡检（环境变量开关 + 真实 sidecar + 112 条语料统计影子差异与降级） | 执行测试时发现影子差异用例预期写反、stdout 未关闭 ResourceWarning（均已修）；复核未发现新问题 | 桥接单测 10 项通过；黑盒 5/5 场景通过（shadow_diffs=0、fallbacks=0） | 通过 |
 | R6 | P1-6 验收与回滚演练 | 待填 | 待填 | 待填 | 待填 |
 
 ## 详细记录
@@ -55,4 +55,19 @@
   - **检查项**：15 个场景——流水线响应顺序与 chunk.split 对主仓 Python 一致性、EOF 后 exit code 与 stdout 无多余字节、错误码序列与连接存活、握手异常退出码、坏帧错误码、大报文（81 块）与 Python 一致、握手前 EOF 无输出、强杀不挂起。
   - **发现问题**：未发现协议缺陷（15/15 PASS）。
   - **处理结果**：无需修复；脚本保留为 `tools/ipc_fault_check.py` 以便 P1-6 验收复跑。
+  - **是否通过**：通过。
+
+### Round 5 — P1-5 Python 桥接
+
+- **执行内容**：新增 `bridge/openfic_rust_bridge/`（`__init__.py` 门面 + `sidecar_client.py` 客户端）：
+  - 环境变量 `OPENFIC_RUST_CHUNKING=off|shadow|on`（默认 off，未知值按 off）；`OPENFIC_RUST_SIDECAR`、`OPENFIC_CHUNKING_PY`、`OPENFIC_RUST_SHADOW_LOG` 可配置。
+  - `SidecarClient`：stdio 长度前缀帧、hello/ready 握手校验、2s 请求超时（启动握手 5s）、失败即终止进程并在下次调用重连。
+  - `RustChunkingBridge.split_text(text, chunk_size, chunk_overlap)`：off 仅调 Python；shadow 返回 Python 结果并对比 Rust 的 chunks 与原始口径 separator，差异/异常只计数与写 JSONL（仅哈希与计数，不写原文）；on 优先 Rust，任何异常自动降级回 Python 且不向上层泄漏。`stats` 暴露 calls/rust_ok/rust_errors/fallbacks/shadow_checked/shadow_diffs/python_calls。
+  - 新增 `bridge/tests/test_bridge.py` 10 项 unittest（off 不触达 client、环境变量与未知值、on 直用 Rust、on/shadow 12 黄金用例一致、shadow 差异记录且返回 Python、异常吞掉、sidecar 缺失降级、超时降级、close 幂等、`-W error::ResourceWarning` 通过）。
+  - 执行期修复：① 影子差异用例中 fake 返回了正确分隔符导致 reasons 少了 separator，修正用例；② `SidecarClient.reset()` 未关闭 stdout 触发 ResourceWarning，补齐关闭。
+- **复核巡检（进入 R6 前）**：
+  - **复核方法**：端到端黑盒巡检——新增 `tools/bridge_shadow_check.py`，只通过环境变量（`OPENFIC_RUST_CHUNKING`/`OPENFIC_RUST_SIDECAR`）配置桥接，使用真实 `openfic-sidecar.exe` 与主仓 `chunking.py`，对 12 条黄金 + 100 条随机语料（固定种子 20261215）统计各模式结果与计数。（与 R4 的 sidecar 协议故障注入、以及 R5 执行阶段的单元测试角度不同。）
+  - **检查项**：5 个场景各 112 条语料——off+sidecar 缺失（不接触 sidecar）、shadow+真实 sidecar（shadow_checked=112, shadow_diffs=0, rust_errors=0）、on+真实 sidecar（rust_ok=112, fallbacks=0, python_calls=0）、on+sidecar 缺失（fallbacks=112 结果不变）、shadow+sidecar 缺失（rust_errors=112 静默降级）。
+  - **发现问题**：未发现新缺陷（5/5 场景 PASS，112 条逐条与 Python 一致）。
+  - **处理结果**：无需修复；脚本保留为 `tools/bridge_shadow_check.py` 供 P1-6 验收复跑。主仓 `chunking.py` 仅只读加载，未做任何修改。
   - **是否通过**：通过。

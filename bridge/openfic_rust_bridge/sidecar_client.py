@@ -1,0 +1,174 @@
+# -*- coding: utf-8 -*-
+"""openfic-sidecar 的 Python stdio 客户端：长度前缀帧 + 超时/异常即失效重连。"""
+
+from __future__ import annotations
+
+import json
+import queue
+import struct
+import subprocess
+import threading
+from pathlib import Path
+
+PROTOCOL_VERSION = 1
+MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+
+class SidecarError(RuntimeError):
+    """sidecar 启动、通信、超时或协议错误。"""
+
+
+def _read_exact(stream, size: int) -> bytes:
+    chunks = []
+    remaining = size
+    while remaining > 0:
+        piece = stream.read(remaining)
+        if not piece:
+            break
+        chunks.append(piece)
+        remaining -= len(piece)
+    return b"".join(chunks)
+
+
+class SidecarClient:
+    """串行请求的持久 sidecar 客户端；任何失败都会终止进程，下一次调用自动重连。"""
+
+    def __init__(self, executable, timeout: float = 2.0, startup_timeout: float = 5.0) -> None:
+        self.executable = Path(executable)
+        self.timeout = float(timeout)
+        self.startup_timeout = max(self.timeout, float(startup_timeout))
+        self._proc = None
+        self._stdin = None
+        self._stdout = None
+        self._reader = None
+        self._queue: "queue.Queue" = queue.Queue()
+        self._lock = threading.Lock()
+        self._ready = False
+
+    def _spawn(self) -> None:
+        if not self.executable.exists():
+            raise SidecarError(f"sidecar 可执行文件不存在: {self.executable}")
+        try:
+            proc = subprocess.Popen(
+                [str(self.executable)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            raise SidecarError(f"无法启动 sidecar: {exc}") from exc
+        self._proc = proc
+        self._stdin = proc.stdin
+        self._stdout = proc.stdout
+        self._queue = queue.Queue()
+        self._reader = threading.Thread(
+            target=self._read_loop, args=(proc, self._queue), name="openfic-sidecar-reader", daemon=True
+        )
+        self._reader.start()
+        self._write({
+            "protocol_version": PROTOCOL_VERSION,
+            "client": "openfic-rust-bridge/0.1.0",
+        })
+        ready = self._read_frame(self.startup_timeout)
+        if (
+            not isinstance(ready, dict)
+            or ready.get("protocol_version") != PROTOCOL_VERSION
+            or "chunk.split" not in ready.get("methods", [])
+        ):
+            raise SidecarError(f"握手失败或协议不兼容: {ready!r}")
+        self._ready = True
+
+    @staticmethod
+    def _read_loop(proc, events: "queue.Queue") -> None:
+        try:
+            while True:
+                header = _read_exact(proc.stdout, 4)
+                if len(header) < 4:
+                    break
+                (length,) = struct.unpack(">I", header)
+                if length > MAX_FRAME_BYTES:
+                    raise SidecarError("sidecar 响应帧超过 16MiB 上限")
+                payload = _read_exact(proc.stdout, length)
+                if len(payload) < length:
+                    break
+                events.put(json.loads(payload.decode("utf-8")))
+        except Exception as exc:  # noqa: BLE001 - 交给请求线程转成 SidecarError
+            events.put(SidecarError(f"sidecar 读取失败: {exc}"))
+        finally:
+            events.put(None)
+
+    def _read_frame(self, timeout: float):
+        try:
+            item = self._queue.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise SidecarError(f"sidecar 响应超时({timeout}s)") from exc
+        if item is None:
+            raise SidecarError("sidecar 已关闭连接")
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def _write(self, obj) -> None:
+        payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        if len(payload) > MAX_FRAME_BYTES:
+            raise SidecarError("请求帧超过 16MiB 上限")
+        try:
+            self._stdin.write(struct.pack(">I", len(payload)) + payload)
+            self._stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise SidecarError(f"写入 sidecar 失败: {exc}") from exc
+
+    def chunk_split(self, text: str, chunk_size: int, chunk_overlap: int):
+        with self._lock:
+            try:
+                if not self._ready or self._proc is None or self._proc.poll() is not None:
+                    self.reset()
+                    self._spawn()
+                self._write({
+                    "method": "chunk.split",
+                    "params": {
+                        "text": text,
+                        "chunk_size": chunk_size,
+                        "chunk_overlap": chunk_overlap,
+                    },
+                })
+                response = self._read_frame(self.timeout)
+                if isinstance(response, dict) and "chunks" in response and "separator" in response:
+                    chunks = response["chunks"]
+                    if not isinstance(chunks, list) or not all(isinstance(c, str) for c in chunks):
+                        raise SidecarError("sidecar 响应 chunks 格式错误")
+                    return chunks, response["separator"]
+                if isinstance(response, dict) and "code" in response:
+                    raise SidecarError(f"sidecar 错误 {response.get('code')}: {response.get('message')}")
+                raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+            except Exception:
+                self.reset()
+                raise
+
+    def reset(self) -> None:
+        proc = self._proc
+        stdin = self._stdin
+        stdout = self._stdout
+        self._proc = None
+        self._stdin = None
+        self._stdout = None
+        self._ready = False
+        for stream in (stdin, stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001 - 清理阶段忽略等待失败
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self.reset()
