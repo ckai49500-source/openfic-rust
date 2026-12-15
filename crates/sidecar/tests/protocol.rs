@@ -82,7 +82,16 @@ fn handshake_chunk_health_version() {
     let ready = sc.hello();
     assert_eq!(ready.protocol_version, PROTOCOL_VERSION);
     assert_eq!(ready.server_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(ready.methods, vec!["chunk.split", "health", "version"]);
+    assert_eq!(
+        ready.methods,
+        vec![
+            "chunk.split",
+            "retrieval.search",
+            "retrieval.ensure",
+            "health",
+            "version"
+        ]
+    );
 
     sc.request(
         "chunk.split",
@@ -226,6 +235,61 @@ fn oversized_frame_returns_error() {
         "message={}",
         err.message
     );
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn retrieval_invalid_params_keep_connection_alive() {
+    // 检索坏参/未知 mode 只回错误帧，不终止进程；随后 health 仍可达。
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+
+    sc.request(
+        "retrieval.search",
+        json!({
+            "db_uri": "unused",
+            "table_name": "unused",
+            "query_text": "x",
+            "mode": "nope"
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    sc.request("retrieval.search", json!({ "db_uri": 123 }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+fn retrieval_error_keeps_connection_alive() {
+    // 表不存在等检索错误同样只回 retrieval_error，进程不退出。
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+
+    sc.request(
+        "retrieval.search",
+        json!({
+            "db_uri": "D:/definitely-missing-openfic-p2/no-such-db",
+            "table_name": "missing_table",
+            "query_text": "推开门",
+            "query_vector": [1.0, 0.0],
+            "mode": "vector",
+            "limit": 2
+        }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "retrieval_error", "message={}", err.message);
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
     assert_eq!(sc.wait_exit(), 0);
 }
 

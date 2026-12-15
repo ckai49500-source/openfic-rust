@@ -118,32 +118,52 @@ class SidecarClient:
         except (BrokenPipeError, OSError, ValueError) as exc:
             raise SidecarError(f"写入 sidecar 失败: {exc}") from exc
 
-    def chunk_split(self, text: str, chunk_size: int, chunk_overlap: int):
+    def _ensure_spawn(self) -> None:
+        if not self._ready or self._proc is None or self._proc.poll() is not None:
+            self.reset()
+            self._spawn()
+
+    def request(self, method: str, params, timeout: float | None = None):
+        """通用串行请求：失败即重置进程并抛 SidecarError（检索长查询可传更长 timeout）。"""
         with self._lock:
             try:
-                if not self._ready or self._proc is None or self._proc.poll() is not None:
-                    self.reset()
-                    self._spawn()
-                self._write({
-                    "method": "chunk.split",
-                    "params": {
-                        "text": text,
-                        "chunk_size": chunk_size,
-                        "chunk_overlap": chunk_overlap,
-                    },
-                })
-                response = self._read_frame(self.timeout)
-                if isinstance(response, dict) and "chunks" in response and "separator" in response:
-                    chunks = response["chunks"]
-                    if not isinstance(chunks, list) or not all(isinstance(c, str) for c in chunks):
-                        raise SidecarError("sidecar 响应 chunks 格式错误")
-                    return chunks, response["separator"]
-                if isinstance(response, dict) and "code" in response:
+                self._ensure_spawn()
+                self._write({"method": method, "params": params})
+                response = self._read_frame(self.timeout if timeout is None else float(timeout))
+                if isinstance(response, dict) and "code" in response and "message" in response and "hits" not in response:
                     raise SidecarError(f"sidecar 错误 {response.get('code')}: {response.get('message')}")
-                raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+                return response
             except Exception:
                 self.reset()
                 raise
+
+    def chunk_split(self, text: str, chunk_size: int, chunk_overlap: int):
+        response = self.request(
+            "chunk.split",
+            {"text": text, "chunk_size": chunk_size, "chunk_overlap": chunk_overlap},
+        )
+        if isinstance(response, dict) and "chunks" in response and "separator" in response:
+            chunks = response["chunks"]
+            if not isinstance(chunks, list) or not all(isinstance(c, str) for c in chunks):
+                self.reset()
+                raise SidecarError("sidecar 响应 chunks 格式错误")
+            return chunks, response["separator"]
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def retrieval_search(self, params: dict, timeout: float | None = None) -> list[dict]:
+        response = self.request("retrieval.search", params, timeout=timeout)
+        if isinstance(response, dict) and isinstance(response.get("hits"), list):
+            return response["hits"]
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def retrieval_ensure(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("retrieval.ensure", params, timeout=timeout)
+        if isinstance(response, dict) and response.get("status") == "ready":
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
     def reset(self) -> None:
         proc = self._proc

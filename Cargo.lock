@@ -3753,8 +3753,10 @@ version = "0.1.0"
 dependencies = [
  "openfic-chunking",
  "openfic-ipc",
+ "openfic-retrieval",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

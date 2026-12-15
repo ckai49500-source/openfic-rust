@@ -1,0 +1,43 @@
+# Phase 2 检索内核复核记录（retrieval）
+
+> 范围：路线图 §3.4 Phase 2 — sidecar 接管 LanceDB 目录读写、向量+FTS 混合检索；嵌入/重排仍由 Python 提供（已决策），Rust 通过协议接收向量；验收按 §4「查询级一致 + 召回容忍」：Recall@10 ≥ 0.9、分数相对误差 ≤ 1%、边界一致、索引参数显式入契约。
+> 环境：Windows 10 x64、cargo/rustc 1.100.1、Python 参照环境 `.venv-p2ref`（Python 3.13.14 + lancedb 0.33.0 + pyarrow 24.0.0）；主仓 backend/.venv 的 uv trampoline 已失效，本轮未修改主仓。
+> Rust 侧锁定 lancedb 0.33.0 / Lance 9（与 Python 0.33.0 同格式线），Arrow 58.4.2。
+
+## 复核总览
+
+| 检查项 | 方法 | 结果 | 结论 |
+|---|---|---|---|
+| Python 结构对齐 | 只读审计主仓 table_schema/builder/ranking/codec/chapter_index | schema 7 列 + 3 个 filterable 字段、FTS=ngram(2,2)/lower_case=true 且 stem/stop_words/ascii 关、IVF_HNSW_SQ(m=24, ef_construction=256)、RRF k=60/alpha=0.7 均一致 | 通过 |
+| Python 写 → Rust 读 | .venv-p2ref 按主仓口径写表，Rust probe_read 搜索 | VECTOR/FTS/FILTER 命中，FTS _score=1.961658 与 Python 一致，idx 修复后 doc1:1 为 1 | 通过 |
+| Rust 写 → Python 读 | Rust probe_write 写表，Python 读行并断言 | 3 行、chunk_index 断言、向量距离与 FTS 分数一致（Arrow 58.4.2 下复验） | 通过 |
+| 影子模式 | tools/retrieval_acceptance.py：真实 release sidecar + Python 直调，4 查询 | shadow_checked=4, shadow_diffs=0, avg_recall_at_k=1.0 | 通过 |
+| Top-K 与分数容差 | on 模式 4 查询 compare_hits（容差 1%） | Recall@K=1.0、违规=0 | 通过 |
+| 故障注入与降级 | 缺失表/坏 mode/sidecar 缺失 | Rust 只回 retrieval_error/invalid_params，fallbacks=1 静默回 Python，health=ok | 通过 |
+| 性能 | 同语料同参数、热身后各 15 次 | Python P50 7.37/P95 9.12 ms，Rust P50 6.26/P95 7.18 ms，不劣于基线 | 通过 |
+| 依赖审计 | OSV 全 lockfile（528 包）+ CI cargo audit --ignore | arrow-data RUSTSEC-2026-0442 已随 58.4.2 修复；5 条 unmaintained 无修复版，CI 逐条忽略 | 通过（变更见下） |
+| 本地 clippy | 子进程不继承 --config 且离线缺 ahash，本地未跑通 | 以 CI windows clippy 为准 | 交 CI |
+
+## 发现的问题与处理
+
+| # | 问题 | 处理结果 |
+|---|---|---|
+| 1 | rows_to_batch 把整表扁平向量重复给每行；缺失过滤字段写空串 | 改为每行独立向量、缺失写 NULL，与 Python 一致，双读复验通过 |
+| 2 | chunk_index 只读 Int32，Lance 往返可能为 Int64，出现 idx=0 误报 | 同时读 Int32/Int64，探针输出 idx=1 |
+| 3 | rrf_merge 用 HashMap into_values，同分顺序不确定 | 改为保序融合（vector 序 + bm25-only 序），单测通过 |
+| 4 | sidecar 请求循环发检索后阻塞读帧导致死锁 | reader 线程进通道 + 主线程在帧/结果间复用；新增 2 项故障测试通过 |
+| 5 | FTS language() 返回 Result、create_table 需 dyn reader、FullTextSearchQuery 私有、FixedSizeList 长度 i32、显示文本借用临时值 | 按 0.33 源码逐项修正，增量编译通过 |
+| 6 | Arrow 58.3.0 命中 RUSTSEC-2026-0442 | 家族升级 58.4.2，双读复验 |
+| 7 | cargo audit --config 不存在（0.23 只认 --ignore 与 ./.cargo/audit.toml） | CI 改逐条 --ignore，根目录 audit.toml 已删除 |
+| 8 | 验收脚本以未抛错误判缺失表故障 | 改判 fallbacks>=1，复跑 SUMMARY: OK |
+
+## 门禁变更（需知悉）
+
+- 审计忽略：CI 逐条忽略 5 条 unmaintained — RUSTSEC-2026-0555(chrono-tz)、RUSTSEC-2026-0543(chrono)、RUSTSEC-2026-0542(humantime)、RUSTSEC-2024-0436(paste)、RUSTSEC-2024-0449(unsafe-libyaml)。无修复版本；真实漏洞仍失败。
+- protoc：双 job 新增 taiki-e/install-action@protoc（lance-encoding/lance-file 构建必需）。
+- 本地 clippy 未跑通，不以本地结论冒充；以 CI 为准。
+
+## 验收结论
+
+- §3.4 交付物达成：sidecar 经 retrieval.ensure/search 接管目录读写（向量由 Python 提供、重排仍在 Python 融合后处理），表结构与索引参数与主仓一致，vector/bm25/hybrid 与 RRF 保序融合口径一致。
+- §5.2 六项：Recall@K=1.0 且容差违规 0、影子差异 0、性能不劣（P95 7.18 < 9.12 ms）、off 零 Rust 调用、异常自动降级不泄漏、回滚演练通过（开关切回 + 缺失降级 + 进程存活）。

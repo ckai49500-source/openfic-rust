@@ -52,6 +52,90 @@ pub struct ChunkSplitResponse {
     pub elapsed_ms: f64,
 }
 
+/// `retrieval.search` 入参（向量由 Python 提供）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetrievalSearchRequest {
+    pub db_uri: String,
+    pub table_name: String,
+    pub query_text: String,
+    #[serde(default)]
+    pub query_vector: Vec<f32>,
+    #[serde(default = "default_retrieval_mode")]
+    pub mode: String,
+    #[serde(default = "default_vector_top_k")]
+    pub vector_top_k: usize,
+    #[serde(default = "default_bm25_top_k")]
+    pub bm25_top_k: usize,
+    #[serde(default = "default_retrieval_limit")]
+    pub limit: usize,
+    #[serde(default = "default_rrf_k")]
+    pub rrf_k: i64,
+    #[serde(default = "default_rrf_alpha")]
+    pub rrf_alpha: f64,
+    #[serde(default = "default_distance_metric")]
+    pub distance_metric: String,
+    pub where_clause: Option<String>,
+    pub ef_search: Option<usize>,
+}
+
+fn default_retrieval_mode() -> String {
+    "hybrid".to_string()
+}
+fn default_vector_top_k() -> usize {
+    20
+}
+fn default_bm25_top_k() -> usize {
+    20
+}
+fn default_retrieval_limit() -> usize {
+    10
+}
+fn default_rrf_k() -> i64 {
+    60
+}
+fn default_rrf_alpha() -> f64 {
+    0.7
+}
+fn default_distance_metric() -> String {
+    "cosine".to_string()
+}
+
+/// `retrieval.search` 单条命中。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetrievalHit {
+    pub document_id: String,
+    pub chunk_id: String,
+    pub chunk_index: i32,
+    pub text: String,
+    pub metadata: String,
+    pub score: f64,
+    pub vector_score: Option<f64>,
+    pub bm25_score: Option<f64>,
+    pub rrf_score: Option<f64>,
+    pub matched_by: String,
+}
+
+/// `retrieval.search` 出参。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetrievalSearchResponse {
+    pub hits: Vec<RetrievalHit>,
+    pub elapsed_ms: f64,
+}
+
+/// `retrieval.ensure` 入参：建表（含空表时的表结构）并按需建索引。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetrievalEnsureRequest {
+    pub db_uri: String,
+    pub table_name: String,
+    pub dimensions: usize,
+    #[serde(default)]
+    pub filterable_fields: Vec<String>,
+    #[serde(default = "default_distance_metric")]
+    pub distance_metric: String,
+    #[serde(default)]
+    pub force_rebuild: bool,
+}
+
 /// 错误响应。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorResponse {
