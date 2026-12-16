@@ -53,12 +53,12 @@
 | 项 | 证据 |
 |---|---|
 | 越权/逃逸拒绝 | `crates/sandbox` 单测 4 项 + `sandbox_exec` 集成测试（未知能力/路径逃逸拒绝）：validate 阶段拒绝，错误码含 `capability_denied`/`path_escape_denied` |
-| 超配额终止 | `sandbox_exec` 8 项：process 超时 kill、超内存 kill（WorkingSet 轮询）均回 `quota_exceeded`；WASM fuel 耗尽、内存超限终止（子进程隔离，宿主以无回包/错误链 `Trap::OutOfFuel` 判定） |
+| 超配额终止 | `sandbox_exec` 9 项：process 超时 kill、超内存 kill（WorkingSet 轮询）均回 `quota_exceeded`；WASM fuel 耗尽、内存超限终止（子进程隔离，宿主以无回包/错误链 `Trap::OutOfFuel` 判定）；worker 缺失回 `wasm_worker_missing`（部署错误，新增回归测试） |
 | 崩溃自动禁用 | 状态机 `crashed` 迁移 + 审计环记录；process/wasm 两条路径均经 sidecar `plugin.invoke` 独立线程分发可达 |
 | 审计可追溯 | `plugin.audit` 读对应 runtime 审计环：plugin_id、能力、耗时、结果码、配额计数；不含 payload 正文 |
 | 现有插件零改动可用 | 只读副本（`.tmp/p5-compat`）+ Python 3.12.16 + 主仓 `backend/.venv` site-packages 实跑主仓 `tests/plugins/test_host.py`、`test_declarative.py`、`test_legacy_regressions.py`：**154 passed，pytest exit=0**；运行前后主仓 `git status --short` 行数均为 284（未被写入）。缺失的 `jsonschema` 仅装入副本旁临时目录，未改主仓环境 |
 | 依赖审计 | wasmtime 24.0.13 有 25 条 OSV 漏洞 → 升级至 **36.0.24**（OSV 0 漏洞）；全量 619 包 OSV 批量审计：0 条未忽略漏洞，仅 CI 已知的 5 条 unmaintained 忽略项命中（chrono/chrono-tz/humantime/paste/unsafe-libyaml） |
-| Rust 测试 | `openfic-sandbox` 单测 4 + `sandbox_exec` 8、`openfic-ipc` 3、`openfic-sidecar` 协议 16 全过；`cargo fmt --check` 通过。注：wasmtime 36 升级后 fuel 错误链形状变化（顶层仅 backtrace 上下文），已改按错误链匹配 `Trap::OutOfFuel` 与 limiter bail 文本 |
+| Rust 测试 | `openfic-sandbox` 单测 4 + `sandbox_exec` 9、`openfic-ipc` 3、`openfic-sidecar` 协议 16 全过（run 49744217042 双 CI 复验）；`cargo fmt --check` 通过。注：wasmtime 36 升级后 fuel 错误链形状变化（顶层仅 backtrace 上下文），已改按错误链匹配 `Trap::OutOfFuel` 与 limiter bail 文本；wasm 五项测试以 `WASM_ENV_LOCK` 串行化环境变量 |
 | Python 桥接 | `test_plugin_shadow.py` 8、`test_runtime_shadow.py` 12、`test_sidecar_supervisor.py` 1 全过 |
 | 分发体积（实测） | release：`openfic-sidecar.exe` 226.2 MiB、`openfic-wasm-worker.exe` 9.5 MiB（wasmtime 36 静态链入 worker 以隔离 trap 的 non-unwinding panic；sidecar 本体含检索/ASR 既有体积） |
-| 双 CI 封口 | run **49723577447**（`3cd5cb7`）completed/success：Windows 的 fmt/clippy/test/audit 与 Linux 的 build/test 全部实际执行且成功。期间修复：ASR 文档注释 doc_lazy_continuation（`d819d50`）、sandbox 四项 clippy 与 Linux 测试可移植性（`29b51f4`）、sherpa 预构建缓存残缺时清理重下载（`3cd5cb7`）；M5 已在路线图打勾 |
+| 双 CI 封口 | run **49744217042**（`bdb13db`，含 worker 错误码与巡检文档修复）completed/success：Windows 的 fmt/clippy/test/audit 与 Linux 的 build/test 全部实际执行且成功（前序全绿轮次 49723577447/49727368650 保留为历史）。期间修复：ASR 文档注释 doc_lazy_continuation（`d819d50`）、sandbox 四项 clippy 与 Linux 测试可移植性（`29b51f4`）、sherpa 预构建缓存残缺时清理重下载（`3cd5cb7`）、`wasm_worker_missing` 部署错误码与 wasm 测试串行锁（`bdb13db`）；M5 已在路线图打勾，回滚 tag `phase-5-plugin-sandbox` 指向含本轮文档引用的最终提交 |
