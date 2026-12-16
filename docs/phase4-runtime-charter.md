@@ -7,7 +7,7 @@
 
 | 环节 | 现实现 | 关键语义 |
 |---|---|---|
-| 持久化真源 | SQLite `background_jobs` / `background_job_items` / `background_job_events`（SQLModel） | 任务先落库（pending），再经 post-commit 通知 worker；通知丢失可由 scan 兜底（`list_pending_jobs` + `next_run_at`） |
+| 持久化真源 | SQLModel 关系库 `background_jobs` / `background_job_items` / `background_job_events`（`settings.database_backend` 默认 sqlite，支持 postgresql；`app/storage/database.py` 双引擎分支） | 任务先落库（pending），再经 post-commit 通知 worker；通知丢失可由 scan 兜底（`list_pending_jobs` + `next_run_at`） |
 | 通知通道 | `ZmqBackgroundTransport`：PUSH/PULL（job）+ PUB/SUB（event）；`settings.py` 默认 `inproc://background-jobs` / `inproc://background-events` | 只传 `{job_id}` / 事件 JSON，不承载任务体；`commit_and_notify` 保证先提交后通知，`rollback_and_discard` 丢弃未提交事件；同进程同 Context，故无跨进程投递 |
 | 监督器 | `BackgroundSupervisor`（进程内 asyncio）：启停 transport/workers/watchdog/event bridge，启动时先 `_recover_stale_jobs` | 仅同进程托管，无独立进程监督、无重启计数/退避上限；worker 异常只打日志继续循环 |
 | Worker | `BackgroundWorker.run`：receive(500ms) → `_run_job`；无通知时 `_run_pending_once(limit=5)` 扫表 | `claim_job` 原子 UPDATE（pending→running、attempt+1、lease）防重复执行；heartbeat 为同进程 `asyncio.Task` 续租（非线程）；timeout 用 `asyncio.wait_for` |
@@ -28,8 +28,8 @@
 
 - 任务不丢不重：重复通知/丢通知注入下，DB 中每个 job 恰好成功 claim 一次（`attempt_count` 与状态机可核对）；shadow 差异为 0。
 - 崩溃自愈：sidecar/worker 被杀后可被监督器重启并继续消费 pending（scan 兜底验证）。
-- 内存峰值：同任务集下 Rust 外壳常驻内存增量可测量且不劣于 ZMQ 进程内基线（口径在验收脚本中固定）。
-- 双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）后标记 M4。
+- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，不等同 M4 达成）。
+- 双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）且首期验收通过后，方可标记 M4。
 
 ## 风险与待确认
 
