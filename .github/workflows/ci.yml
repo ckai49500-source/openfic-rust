@@ -18,6 +18,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: clean sherpa prebuilt cache
+        shell: pwsh
+        run: |
+          $lib = Get-ChildItem target/sherpa-onnx-prebuilt -Recurse -Filter sherpa-onnx-c-api.lib -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lib) { Remove-Item target/sherpa-onnx-prebuilt -Recurse -Force -ErrorAction SilentlyContinue }
       - uses: taiki-e/install-action@protoc
       - name: fmt
         run: cargo fmt --all -- --check
@@ -37,6 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: clean sherpa prebuilt cache
+        run: |
+          if ! ls target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a >/dev/null 2>&1; then rm -rf target/sherpa-onnx-prebuilt; fi
       - uses: taiki-e/install-action@protoc
       - name: build
         run: cargo build --workspace
