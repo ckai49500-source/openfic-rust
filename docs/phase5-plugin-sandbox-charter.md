@@ -42,9 +42,9 @@
 | 3 | 主仓未提交变更多，manifest 以审计时点快照为准 | 低 |
 - WASM 隔离依赖随 sidecar 一并部署 `openfic-wasm-worker`：`resolve_wasm_worker` 优先环境变量，其次当前 exe 同目录；spawn 失败回专用错误码 `wasm_worker_missing`（含部署提示），不再回 `io`/`internal_error`。
 
-## 体积预算与发布清单（拟定，待项目方确认）
+## 体积预算与发布清单（2026-12-16 用户确认）
 
-- **体积预算（拟定）**：sidecar release ≤ **300 MiB**（实测 226.2 MiB，预留 wasmtime 后续安全升级余量；超限须在复核记录中说明拆分方案，如 ASR/检索按需裁剪）。wasm-worker 实测 9.5 MiB，一并计入发布包体积。
+- **体积预算（已确认）**：sidecar release ≤ **300 MiB** 软上限（2026-12-16 用户确认；实测 226.2 MiB，预留 wasmtime 后续安全升级余量；超限须在复核记录中说明拆分方案，如 ASR/检索按需裁剪）。wasm-worker 实测 9.5 MiB，一并计入发布包体积。
 - **发布包强制清单**：`openfic-sidecar(.exe)` + `openfic-wasm-worker(.exe)` **同目录**（缺 worker 时全部 wasm 插件不可用，仅回 `wasm_worker_missing`）；可选环境变量 `OPENFIC_WASM_WORKER` 指向 worker 绝对路径。
 - 签名链路仍待确认，不在本预算内。
 

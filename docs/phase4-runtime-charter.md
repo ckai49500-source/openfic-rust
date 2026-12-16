@@ -1,6 +1,6 @@
 # Phase 4 后台运行时立项（runtime）
 
-> 范围：路线图 §3.6 Phase 4 — Rust 监督器 + worker（队列、重试、退避、崩溃隔离、资源配额），替换 ZMQ 编排层；任务定义与业务逻辑仍在 Python。验收：任务不丢不重（幂等键）；崩溃自愈；内存峰值下降。
+> 范围：路线图 §3.6 Phase 4 — Rust 监督器 + worker（队列、重试、退避、崩溃隔离、资源配额），替换 ZMQ 编排层；任务定义与业务逻辑仍在 Python。验收：任务不丢不重（幂等键）；崩溃自愈；内存峰值以同口径观测记录（2026-12-16 用户确认口径修订，原「下降」经实测不成立）。
 > 基线审计（2026-12-16，只读）：主仓 `backend/app/background/`（transport/runtime/jobs/events）+ `app/settings.py` + `app/main.py` 生命周期。主仓未修改。
 
 ## 现状审计结论
@@ -28,8 +28,8 @@
 
 - 任务不丢不重：重复通知/丢通知注入下，DB 中每个 job 恰好成功 claim 一次（`attempt_count` 与状态机可核对）；shadow 差异为 0。
 - 崩溃自愈：sidecar/worker 被杀后可被监督器重启并继续消费 pending（scan 兜底验证）。
-- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，**内存峰值下降未证，首期完成不等同 M4 达成**）。同口径基线（2026-12-16，1000 notify + 200 watchdog）：Rust 独立进程 PeakWorkingSet 10.34 MiB（base 10.0，notifications=1000）；Python 同进程纯队列增量约 0.21 MiB（两者口径不同，不可直接相减宣称下降）。
-- 双 CI：首期实现与本地验收完成后，以本分支该提交的双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）为封口条件；M4 仍需内存峰值下降实证，方可标记。
+- 内存峰值（2026-12-16 口径修订，用户确认）：原「同任务集下 Rust 外壳内存峰值下降」经同口径实测不成立——进程树 PeakWorkingSet（驱动 Python 进程 + 子进程；同任务集 1000 notify + 200 watchdog；3 轮交替取中位）：**Rust 32.54 MiB**（driver ~24.0 + sidecar 8.53）vs **Python 24.11 MiB**，Rust 高 8.43 MiB。按用户确认路径，正式将该指标下调为**观测记录项**（不要求低于 Python），数值持续记录于路线图 §5.4 与本节；原「内存峰值下降」不再作为 M4 阻塞条件。历史基线（旧口径，不可相减）保留：Rust 独立进程 10.34 MiB vs Python 同进程纯队列增量约 0.21 MiB。
+- 双 CI：首期实现与本地验收完成后，以本分支该提交的双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）为封口条件；已完成（bdb13db/run 49744217042 全绿）。M4 按修订口径已达成。
 
 ## 风险与待确认
 
@@ -37,5 +37,5 @@
 |---|---|---|
 | 1 | Windows 命名管道/stdio 子进程监督细节（句柄回收、僵尸进程清理）需实测 | 首期实测，失败则降级为纯 stdio 桥接 |
 | 2 | 现状无退避（立即重排）；退避表归属建议仍在 Python，Rust 只透传 `next_run_at`，首期不新增退避 | 立项已定，P4-3 复核 |
-| 3 | 内存峰值基线口径（是否含 worker 子进程） | **拟定口径（巡检建议，待项目方确认）**：Rust 独立进程 PeakWorkingSet（含 sidecar 进程本体，不含 Python worker 子进程）vs Python 同进程纯队列增量——口径不同不可相减。M4 达成路径拟二选一（待确认）：①同口径实证（同任务集、同计量范围含 worker，Rust 峰值下降方可标 M4）；②经决议正式下调 §3.6「内存峰值下降」为观测项并改写验收口径。确认前 M4 保持未达成 |
+| 3 | 内存峰值基线口径（是否含 worker 子进程） | **已确认（2026-12-16 用户确认）**：官方口径=**进程树 PeakWorkingSet**（驱动 Python 进程 + 全部子进程，含 sidecar/worker），同任务集 3 轮交替中位。实测结论=Rust 32.54 MiB 高于 Python 24.11 MiB（未下降）→ 按用户确认路径正式下调 §3.6「内存峰值下降」为观测项，M4 于 2026-12-16 达成 |
 | 4 | 主仓未提交变更较多，编排接口以审计时点快照为准，后续需 re-audit | 非阻塞 |
