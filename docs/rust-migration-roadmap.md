@@ -220,7 +220,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | 阶段 | 指标 | 口径（样本/是否同进程/计入项） | Rust | Python 基线 | 结论 |
 |---|---|---|---|---|---|
 | P1 分块 | P95 加速（5000/50017/200000 字符） | `bench.py`，Python 直调 vs PyO3 含桥接，15/30 次 | 1.18x/1.38x/1.27x | 1.0x | PyO3 达标；sidecar 后端 0.50x–0.52x 不达标仅隔离形态 |
-| P2 检索 | P95 延迟（ms） | 小语料直调复跑（真实语料补跑见复核文档，重复文本+stub 嵌入） | 7.01 | 8.70 | 不劣；异质合成语料 6 章双读 Recall=1.0/违规 0（2026-12-16 补跑，仍 stub 嵌入；真实语义召回待模型） |
+| P2 检索 | P95 延迟（ms）/ 真实嵌入 Recall@5 | 小语料直调（真实语料补跑见复核文档）；2026-12-16 真实嵌入补跑：bge-small-zh-v1.5 ONNX，合成异质 18 章 6 主题 | 7.01（P95） | 8.70（P95） | P95 不劣；真实嵌入 vector Recall@5=1.0/违规 0、语义 Top1 6/6；hybrid Recall@5=1.0 但 bm25_score 子字段双读有差（14 处）待另立项处理 |
 | P3 ASR | RTF 中位（zh/en） | 同进程交替配对 20 轮；Rust 含每次新建识别器/VAD | 0.272 / 0.219 | 0.278 / 0.220 | 噪声内不劣；跨版本对照（2.0.4 vs 1.13.8） |
 | P4 运行时 | 内存峰值（同口径进程树 PeakWorkingSet，同任务集 1000 notify+200 watchdog，3 轮交替中位） | 驱动 Python 进程 + 子进程（Rust 路径含 sidecar；Python 路径无子进程） | 32.54 MiB（driver ~24.0 + sidecar 8.53） | 24.11 MiB | Rust 高 8.43 MiB、未下降；M4 已按口径修订（内存峰值改观测项）达成 |
 | P5 沙箱 | 分发体积 | release 实测单机 | sidecar 226.2 MiB + worker 9.5 MiB | — | 预算已确认 ≤300 MiB 软上限（2026-12-16） |
@@ -254,7 +254,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
 | M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
-| M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md） |
+| M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md）。2026-12-16 真实嵌入补跑：vector/hybrid 语义 Top1 6/6、双读 Recall@5=1.0；残留：BM25 原始分双读不一致（hybrid `bm25_score` 子字段超容差、bm25-only 偶发低名次互换），另立项跟踪 |
 | M3 | ASR 结果等价，独立启停可用 | ✅ 已达成（最终提交 7065231 双 CI 全绿 run 49532045738，详见 `docs/phase3-asr-review.md`） |
 | M4 | 后台任务不丢不重，崩溃自愈 | ✅ 已达成（2026-12-16 口径修订：任务不丢不重 + 崩溃自愈 + 内存峰值同口径观测记录；实测 Rust 进程树峰值 32.54 MiB 高于 Python 24.11 MiB，不再要求「下降」，详见 phase4 charter） |
 | M5 | 插件沙箱能力/配额/审计生效，Python 插件零改动可用 | ✅ 已达成（代码提交 bdb13db 经 run 49744217042 双 CI 全绿；后续文档引用清理提交 1bc182b/1b8a419 不在该 run 验证范围内，见 phase5 charter §复核记录） |

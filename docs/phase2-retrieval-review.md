@@ -67,3 +67,16 @@
 | 脚本与产物 | `.tmp/hetero_recall_check.py`、`.tmp/heterorecall/heterorecall-summary.json`（仅计数/哈希/指标） |
 | 边界 | 真实异质稿件 + 真实嵌入模型的语义召回 Recall 仍未验证，需在具备模型与真实稿件后补跑；不得用本结果代替语义召回结论 |
 
+## 真实嵌入补跑（2026-12-16，bge-small-zh-v1.5 ONNX）
+
+| 项 | 内容 |
+|---|---|
+| 嵌入 | **BAAI/bge-small-zh-v1.5 真实推理**（Xenova ONNX fp32，CLS pooling + L2 归一化，512 维；tokenizers 0.22.1 + onnxruntime 1.32，装于 `.tmp/bge-deps313`，模型于 `.tmp/bge-model/`，不入库）；不再用 stub |
+| 语料 | 合成异质 18 章 / 6 主题（每主题 3 章，content sha16 互不相同，索引 18 个分块）；仍非真实稿件，边界同上一节 |
+| 查询 | 6 条语义化查询（每条对应一个主题，措辞不依赖关键词精确匹配） |
+| vector | Recall@5=1.0，分数违规 **0**（6/6 查询）；语义 Top1 命中主题 **6/6**；Python/Rust top5 顺序完全一致 |
+| hybrid | Recall@5=1.0（6/6），Python/Rust top5 顺序完全一致；语义 Top1 命中主题 **6/6**；但分数违规共 14 处，全部为 `bm25_score` 子字段（q1–q6 分别 5/3/2/1/3/0 处），顶层 RRF 分在容差内 |
+| bm25-only | Recall@5=1.0（6/6，命中数 5/3/3/3/4/2，Python/Rust 相同集合）；但原始 `_score` 双读不一致（如 q1 首位 18.737 vs 16.412），q1、q3 的 lower-rank 顺序有互换（如 q1 Python 第3/4为 t1b/t5a，Rust 为 t5a/t1b） |
+| 脚本与产物 | `.tmp/bge_recall_check.py`、`.tmp/bge_embed.py`、`.tmp/bge_recall/bge-recall-summary.json`（仅计数/哈希/指标） |
+| 结论 | 真实嵌入下**语义召回 Recall@5 通过**（vector/hybrid 语义 Top1 均 6/6，双读 Recall@5=1.0）；同时暴露**残留差异：BM25 原始分在 Python lancedb 与 Rust lancedb 双读间不一致**，导致 hybrid 的 `bm25_score` 子字段超容差、bm25-only 偶发低名次互换（召回集合不变）。该项属 Phase 2 分数容差遗留缺口，需另立修复/口径（如统一 BM25 评分归一化或调整 hybrid 验收字段），不影响「排序主序一致」结论 |
+
