@@ -338,8 +338,14 @@ fn dispatch_runtime_watchdog(params: Value) -> Result<Value, (&'static str, Stri
         }
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let concurrency = if params.concurrency == 0 {
+        1
+    } else {
+        params.concurrency
+    };
     serde_json::to_value(RuntimeWatchdogResponse {
-        concurrency_limited: running > 1,
+        concurrency,
+        concurrency_limited: running > concurrency,
         expired_job_ids,
         running,
         elapsed_ms,
@@ -352,8 +358,11 @@ fn dispatch_runtime_status(params: Value) -> Result<Value, (&'static str, String
         serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
     let started = std::time::Instant::now();
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let alive = !RUNTIME_STOPPED.load(Ordering::Relaxed);
     serde_json::to_value(RuntimeStatusResponse {
-        ready: true,
+        ready: alive,
+        alive,
+        restarts: RUNTIME_RESTARTS.load(Ordering::Relaxed),
         notifications: RUNTIME_NOTIFICATIONS.load(Ordering::Relaxed),
         events: RUNTIME_EVENTS.load(Ordering::Relaxed),
         elapsed_ms,

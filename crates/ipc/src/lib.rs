@@ -238,6 +238,9 @@ pub struct RuntimeWatchdogRequest {
     pub now_unix_ms: i64,
     #[serde(default)]
     pub jobs: Vec<RuntimeJobLease>,
+    /// 并发上限（0=未指定，按 1 计）；与主仓 background_worker_concurrency 对齐透传。
+    #[serde(default)]
+    pub concurrency: usize,
 }
 
 /// 看门狗扫描的最小 lease 视图（由 Python 侧从 DB 读取后透传，Rust 不查 DB）。
@@ -258,6 +261,7 @@ pub struct RuntimeJobLease {
 pub struct RuntimeWatchdogResponse {
     pub expired_job_ids: Vec<String>,
     pub running: usize,
+    pub concurrency: usize,
     pub concurrency_limited: bool,
     pub elapsed_ms: f64,
 }
@@ -273,6 +277,8 @@ pub struct RuntimeStatusRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeStatusResponse {
     pub ready: bool,
+    pub alive: bool,
+    pub restarts: usize,
     pub notifications: usize,
     pub events: usize,
     pub elapsed_ms: f64,

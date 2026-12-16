@@ -335,7 +335,7 @@ class RuntimeShadowBridge:
             return request("runtime.supervise", {"action": act}, timeout=self.timeout)
         return fn({"action": act}, timeout=self.timeout)
 
-    def watchdog_scan(self, jobs: list[dict], now_unix_ms: int = 0) -> dict:
+    def watchdog_scan(self, jobs: list[dict], now_unix_ms: int = 0, concurrency: int = 0) -> dict:
         """只读观测：检出过期 running（不写 DB）；off 时本地纯函数复刻返回。"""
         if self.mode == "off":
             now = int(now_unix_ms or 0)
@@ -347,7 +347,7 @@ class RuntimeShadowBridge:
             return {"expired_job_ids": expired, "running": running,
                     "concurrency_limited": running > 1, "mode": "off"}
         fn = getattr(self._client, "runtime_watchdog_scan", None)
-        params = {"now_unix_ms": int(now_unix_ms or 0), "jobs": list(jobs or [])}
+        params = {"now_unix_ms": int(now_unix_ms or 0), "concurrency": int(concurrency or 0), "jobs": list(jobs or [])}
         if fn is None:
             request = getattr(self._client, "request", None)
             if request is None:
