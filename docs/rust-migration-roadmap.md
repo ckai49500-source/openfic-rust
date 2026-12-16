@@ -149,7 +149,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 - **状态：🔄 首期实现与本地验收完成（分支 `phase/4-runtime`，双 CI 全绿为封口条件，详见 docs/phase4-runtime-charter.md）**：首期只做监督外壳 + 通知通道替换 + 看门狗观测，DB 仍为真源、业务 handler 仍在 Python、ZMQ 保留可回滚；内存峰值下降未证，首期完成不等同 M4。
 
 ### 3.7 Phase 5：插件沙箱
-见 §8.4。**【待确认】** WASM 运行时选型与分发体积预算。
+见 §8.4。**状态：🔄 已立项（2026-12-16，分支 `phase/5-plugin-sandbox`，详见 docs/phase5-plugin-sandbox-charter.md）**：运行时选 wasmtime；配额新字段 `resource_limits`，不改现有 `resources` 公开资源语义。
 
 ---
 
