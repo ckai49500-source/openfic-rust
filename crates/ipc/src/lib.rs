@@ -241,6 +241,9 @@ pub struct RuntimeWatchdogRequest {
     /// 并发上限（0=未指定，按 1 计）；与主仓 background_worker_concurrency 对齐透传。
     #[serde(default)]
     pub concurrency: usize,
+    /// 每 job 超时透传（秒，0=未指定）；仅观测回显，执行仍由 Python service 负责。
+    #[serde(default)]
+    pub timeout_seconds: i64,
 }
 
 /// 看门狗扫描的最小 lease 视图（由 Python 侧从 DB 读取后透传，Rust 不查 DB）。
@@ -262,6 +265,7 @@ pub struct RuntimeWatchdogResponse {
     pub expired_job_ids: Vec<String>,
     pub running: usize,
     pub concurrency: usize,
+    pub timeout_seconds: i64,
     pub concurrency_limited: bool,
     pub elapsed_ms: f64,
 }

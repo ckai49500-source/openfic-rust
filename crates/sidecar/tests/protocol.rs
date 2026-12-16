@@ -378,6 +378,7 @@ fn runtime_notify_and_status_keep_connection_alive() {
         json!({
             "now_unix_ms": 2000,
             "concurrency": 5,
+            "timeout_seconds": 300,
             "jobs": [
                 {"job_id": "a", "status": "running", "lease_expires_at_unix_ms": 1000},
                 {"job_id": "b", "status": "running", "lease_expires_at_unix_ms": 9000}
@@ -386,6 +387,7 @@ fn runtime_notify_and_status_keep_connection_alive() {
     );
     let resp: Value = sc.recv();
     assert_eq!(resp["concurrency"], 5);
+    assert_eq!(resp["timeout_seconds"], 300);
     assert_eq!(resp["concurrency_limited"], false);
 
     sc.request("health", Value::Null);

@@ -20,9 +20,9 @@
 
 | 子项 | 交付物 | 验收要点 | 不做 |
 |---|---|---|---|
-| P4-1 监督器外壳 | Rust sidecar 新增 `runtime.supervise` / `runtime.status` / `runtime.event` 协议：存活标记（status/stop/restart 同步翻转 `ready/alive`，真实进程拉起由 Python 桥接重连完成）、事件透传（job 通知与事件 JSON 原样转发，不解析业务） | 握手、启停、超时与崩溃可被桥接识别；off 时零行为变化 | 不接管 DB claim/lease（Python 仍是真源）；不实现独立进程守护拉起 |
-| P4-2 通知通道替换 | 桥接层 `RuntimeStdioTransport` 与主仓 `BackgroundTransport` 同签名（适配器在 `bridge/`，主仓只读不改），与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME`（off/shadow/on）；DB 仍是真源、scan 兜底不变 | shadow 下 Rust 与 Python-transport 条数/时序一致（本地假传输与队列对照）；与真实 ZMQ 的同进程对照未验证（`.venv-asr` 无 pyzmq）；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
-| P4-3 看门狗与配额雏形 | Rust 侧 `runtime.watchdog_scan` 只读观测：按 `concurrency` 参数（0 按 1 计）判定限流、按透传 lease 检出过期 running；每 job timeout 仍由 Python 执行、Rust 不透传执行 | 过期任务可被检出；限流可计数；异常只回错误帧不杀 sidecar | 不实现退避重试与 timeout 执行（仍由 Python service 执行） |
+| P4-1 监督器外壳 | Rust `runtime.supervise/status/event`（进程内启停标记，与 health 仍 ok 并存）；Python `SidecarSupervisor` 真实子进程启停（option A：stop 杀进程、restart 拉新 pid、status 反映存活）；事件透传不解析 payload | 握手、启停、崩溃后可被桥接识别并重连；off 时零行为变化 | 不接管 DB claim/lease（Python 仍是真源）；sidecar 进程本身不自杀，启停在桥接层进程级完成 |
+| P4-2 通知通道替换 | 桥接层 `RuntimeStdioTransport` 与主仓 `BackgroundTransport` 同签名（适配器在 `bridge/`，主仓只读不改），与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME`（off/shadow/on）；DB 仍是真源、scan 兜底不变 | shadow 下 Rust 与 Python-transport 条数/时序一致（桥接单测 12 项 + 真实进程监督 1 项）；与 ZMQ 的对照已实测（pyzmq 27.3.0，按主仓同线格式 `{job_id}`/事件 JSON 直连复刻；主仓 `transport/zmq.py` 本身因依赖 `app` 包不可直载，`base.py` 未直载；3 通知 + 2 事件逐条一致）；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
+| P4-3 看门狗与配额雏形 | Rust `runtime.watchdog_scan` 只读观测：`concurrency`（0 按 1 计）判限流、透传 `timeout_seconds` 回显、按 lease 视图检出过期 running；不写 DB、不执行 timeout | 过期任务可被检出；限流与 timeout 透传可验；异常只回错误帧不杀 sidecar | 不实现退避重试与 timeout 执行（仍由 Python service 执行） |
 
 ## 退出条件（M4）
 

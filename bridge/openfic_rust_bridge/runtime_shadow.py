@@ -33,7 +33,7 @@ from typing import Any
 
 from .sidecar_client import SidecarClient, SidecarError
 
-__all__ = ["RuntimeShadowBridge", "RuntimeStdioTransport", "JobNotification", "BackgroundEventMessage"]
+__all__ = ["RuntimeShadowBridge", "RuntimeStdioTransport", "SidecarSupervisor", "JobNotification", "BackgroundEventMessage"]
 
 
 @dataclass(frozen=True)
@@ -321,21 +321,29 @@ class RuntimeShadowBridge:
         return fn(params, timeout=self.timeout)
 
     def supervise(self, action: str) -> dict:
-        """监督外壳动作（status/stop/restart）；off 短路不触达 sidecar。"""
+        """真实进程监督（option A）：委托 SidecarSupervisor 启停子进程，不走 Rust 进程内标记。"""
         act = str(action or "").strip().lower()
-        if act not in ("status", "stop", "restart"):
+        if act not in ("status", "stop", "restart", "start"):
             raise ValueError(f"unsupported runtime action: {action}")
         if self.mode == "off":
             return {"action": act, "alive": act != "stop", "restarts": 0, "mode": "off"}
-        fn = getattr(self._client, "runtime_supervise", None)
-        if fn is None:
-            request = getattr(self._client, "request", None)
-            if request is None:
-                raise SidecarError("sidecar 客户端不支持 runtime.supervise")
-            return request("runtime.supervise", {"action": act}, timeout=self.timeout)
-        return fn({"action": act}, timeout=self.timeout)
+        sup = self._supervisor()
+        if act == "status":
+            return sup.status()
+        if act == "stop":
+            return sup.stop()
+        if act == "restart":
+            return sup.restart()
+        return sup.start()
 
-    def watchdog_scan(self, jobs: list[dict], now_unix_ms: int = 0, concurrency: int = 0) -> dict:
+    def _supervisor(self) -> "SidecarSupervisor":
+        sup = self.__dict__.get("_supervisor_obj")
+        if sup is None:
+            sup = SidecarSupervisor(self._client)
+            self.__dict__["_supervisor_obj"] = sup
+        return sup
+
+    def watchdog_scan(self, jobs: list[dict], now_unix_ms: int = 0, concurrency: int = 0, timeout_seconds: int = 0) -> dict:
         """只读观测：检出过期 running（不写 DB）；off 时本地纯函数复刻返回。"""
         if self.mode == "off":
             now = int(now_unix_ms or 0)
@@ -347,7 +355,7 @@ class RuntimeShadowBridge:
             return {"expired_job_ids": expired, "running": running,
                     "concurrency_limited": running > 1, "mode": "off"}
         fn = getattr(self._client, "runtime_watchdog_scan", None)
-        params = {"now_unix_ms": int(now_unix_ms or 0), "concurrency": int(concurrency or 0), "jobs": list(jobs or [])}
+        params = {"now_unix_ms": int(now_unix_ms or 0), "concurrency": int(concurrency or 0), "timeout_seconds": int(timeout_seconds or 0), "jobs": list(jobs or [])}
         if fn is None:
             request = getattr(self._client, "request", None)
             if request is None:
@@ -363,18 +371,88 @@ class RuntimeShadowBridge:
         return resp if isinstance(resp, dict) else {}
 
     def status(self) -> dict:
-        """查询外壳状态；off 时短路，不触达 sidecar。"""
+        """查询外壳状态（真实存活）；off 时短路，不触达 sidecar。"""
         if self.mode == "off":
-            return {"ready": False, "mode": "off"}
+            return {"ready": False, "mode": "off", "alive": False}
+        sup_status = self._supervisor().status()
+        alive = bool(sup_status.get("alive"))
+        if not alive:
+            return {"ready": False, "alive": False, "pid": None,
+                    "restarts": sup_status.get("restarts", 0), "mode": self.mode}
         fn = getattr(self._client, "runtime_status", None)
         if fn is None:
             request = getattr(self._client, "request", None)
             if request is None:
                 raise SidecarError("sidecar 客户端不支持 runtime.status")
-            return request("runtime.status", {}, timeout=self.timeout)
-        return fn({}, timeout=self.timeout)
+            resp = request("runtime.status", {}, timeout=self.timeout)
+        else:
+            resp = fn({}, timeout=self.timeout)
+        if isinstance(resp, dict):
+            return {**resp, "alive": True, "pid": sup_status.get("pid"),
+                    "restarts": sup_status.get("restarts", 0)}
+        return {"ready": True, "alive": True, "pid": sup_status.get("pid"),
+                "restarts": sup_status.get("restarts", 0), "mode": self.mode}
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
         if callable(close):
             close()
+
+
+class SidecarSupervisor:
+    """真实进程监督（option A）：经 SidecarClient 启停 sidecar 子进程，status 反映真实存活。
+
+    - status/stop/restart 均为进程级：stop 结束子进程；restart 杀旧拉新（pid 变化可验）；
+    - shutdown 语义：stop 后不再自动拉起，直到显式 start/restart；
+    - timeout_seconds 仅透传到 watchdog_scan，执行仍由 Python service 负责。
+    """
+
+    def __init__(self, client: SidecarClient) -> None:
+        self._client = client
+        self._restarts = 0
+        self._started = False
+
+    @property
+    def restarts(self) -> int:
+        return self._restarts
+
+    def _alive(self) -> bool:
+        checker = getattr(self._client, "is_alive", None)
+        if callable(checker):
+            return bool(checker())
+        proc = getattr(self._client, "_proc", None)
+        return proc is not None and proc.poll() is None
+
+    def _pid(self) -> int | None:
+        getter = getattr(self._client, "pid", None)
+        if isinstance(getter, int):
+            return getter
+        if callable(getter):
+            return getter()
+        proc = getattr(self._client, "_proc", None)
+        return proc.pid if proc is not None else None
+
+    def start(self) -> dict:
+        if not self._alive():
+            self._client.request("runtime.status", {}, timeout=10.0)
+        self._started = True
+        return {"action": "start", "alive": self._alive(), "pid": self._pid(), "restarts": self._restarts}
+
+    def status(self) -> dict:
+        alive = self._alive()
+        return {"action": "status", "alive": alive, "pid": self._pid() if alive else None, "restarts": self._restarts}
+
+    def stop(self) -> dict:
+        self._client.reset()
+        self._started = False
+        return {"action": "stop", "alive": False, "pid": None, "restarts": self._restarts}
+
+    def restart(self) -> dict:
+        self._client.reset()
+        self._restarts += 1
+        self._client.request("runtime.status", {}, timeout=10.0)
+        self._started = True
+        return {"action": "restart", "alive": self._alive(), "pid": self._pid(), "restarts": self._restarts}
+
+    def shutdown(self) -> dict:
+        return self.stop()

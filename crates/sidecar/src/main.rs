@@ -278,7 +278,8 @@ fn dispatch_runtime_event(params: Value) -> Result<Value, (&'static str, String)
 }
 
 fn dispatch_runtime_supervise(params: Value) -> Result<Value, (&'static str, String)> {
-    // P4-1 监督外壳（进程内）：status/stop 只改外壳标记；真实进程重启由 Python 桥接的 SidecarClient 重连完成。
+    // P4-1 监督外壳（进程内标记）：stop 只停外壳业务（status.ready=false），进程本身继续响应至 stdin EOF；
+    // 真实子进程启停由 Python 桥接 SidecarSupervisor 经 SidecarClient.reset/_spawn 完成，本方法不自杀。
     let params: RuntimeSuperviseRequest =
         serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
     let started = std::time::Instant::now();
@@ -345,6 +346,7 @@ fn dispatch_runtime_watchdog(params: Value) -> Result<Value, (&'static str, Stri
     };
     serde_json::to_value(RuntimeWatchdogResponse {
         concurrency,
+        timeout_seconds: params.timeout_seconds,
         concurrency_limited: running > concurrency,
         expired_job_ids,
         running,

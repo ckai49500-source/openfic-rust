@@ -29,6 +29,26 @@ class FakeRustClient:
         self.calls = []
         self.events = []
         self.error = error
+        self._proc = object()  # 非 None 仅表示“已 spawn”；reset 后置 None
+        self.resets = 0
+
+    @property
+    def pid(self):
+        return 4242 if self._proc is not None else None
+
+    def is_alive(self):
+        return self._proc is not None
+
+    def reset(self):
+        self.resets += 1
+        self._proc = None
+
+    def request(self, method, params, timeout=None):
+        if method == "runtime.status":
+            if self._proc is None:
+                self._proc = object()
+            return {"ready": True, "notifications": len(self.calls), "events": len(self.events), "elapsed_ms": 1.0}
+        raise AssertionError(f"unexpected method {method}")
 
     def runtime_notify(self, params, timeout=None):
         self.calls.append(dict(params))
@@ -120,7 +140,7 @@ class RuntimeShadowBridgeTest(unittest.TestCase):
 
     def test_status_off_short_circuits(self):
         bridge = RuntimeShadowBridge(python_notify=lambda job_id: None, mode="off", client=FakeRustClient())
-        self.assertEqual(bridge.status(), {"ready": False, "mode": "off"})
+        self.assertEqual(bridge.status(), {"ready": False, "mode": "off", "alive": False})
 
     def test_unknown_mode_normalizes_to_off(self):
         seen = []

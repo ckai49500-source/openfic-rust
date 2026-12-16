@@ -214,6 +214,13 @@ class SidecarClient:
         self.reset()
         raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self._proc is not None else None
+
+    def is_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
     def reset(self) -> None:
         proc = self._proc
         stdin = self._stdin
