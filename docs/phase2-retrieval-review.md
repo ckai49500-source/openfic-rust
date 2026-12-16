@@ -88,5 +88,6 @@
 | 修复 | Rust `lancedb` 0.33.0→**0.30.0**、`lance-index` 9.0.0→**7.0.0**（crates.io：lancedb 0.30.0 钉 lance/lance-index =7.0.0，与 Python 内嵌一致）；仅一处 API 适配（`RecordBatchIterator` 改用直接依赖 `arrow_array::`）。索引格式与双读互操作保持 |
 | 修复后实测 | 同一 18 章真实 bge 语料：vector/hybrid Recall@5=1.0、**分数违规 0**（原 hybrid 14 处 bm25_score 违规清零），top5 顺序 6/6 一致，语义 Top1 6/6；bm25-only 6 查询分数**逐位一致**、名次一致、违规 0（原 q1/q3 低名次互换消除） |
 | 回归与审计 | `openfic-retrieval`/`openfic-ipc`/`openfic-sidecar` 测试全过（sidecar 协议 16 项）；`cargo fmt --check` 通过；OSV 全量 617 包 0 条未忽略漏洞（仅既有 5 条 unmaintained 忽略项） |
+| 发布产物体积复测（2026-12-16） | release 重建：`openfic-sidecar.exe` **204.78 MiB**（降级前 226.2 MiB，减少 21.42 MiB，约 **-9.5%**）、`openfic-wasm-worker.exe` 9.47 MiB（基本持平）；无体积回归、≤300 MiB 预算仍满足；release `openfic-sidecar.exe` 冒烟通过（health 39.4ms、chunk_split 正常） |
 | 边界/失效条件 | 失效条件：主仓升级 Python `lancedb` 或任一侧 `lance` 版本变动，必须重跑本双读契约 |
 

@@ -224,7 +224,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | P2 检索 | P95 延迟（ms）/ 真实嵌入 Recall@5 | 小语料直调（真实语料补跑见复核文档）；2026-12-16 真实嵌入补跑：bge-small-zh-v1.5 ONNX，合成异质 18 章 6 主题 | 7.01（P95） | 8.70（P95） | P95 不劣；真实嵌入 vector/hybrid/bm25 Recall@5=1.0、分数违规 0（lancedb 0.30/lance 7 对齐 Python 后 bm25_score 双读一致）、语义 Top1 6/6 |
 | P3 ASR | RTF 中位（zh/en） | 同进程交替配对 20 轮；Rust 含每次新建识别器/VAD | 0.272 / 0.219 | 0.278 / 0.220 | 噪声内不劣；跨版本对照（2.0.4 vs 1.13.8） |
 | P4 运行时 | 内存峰值（同口径进程树 PeakWorkingSet，同任务集 1000 notify+200 watchdog，3 轮交替中位） | 驱动 Python 进程 + 子进程（Rust 路径含 sidecar；Python 路径无子进程） | 32.54 MiB（driver ~24.0 + sidecar 8.53） | 24.11 MiB | Rust 高 8.43 MiB、未下降；M4 已按口径修订（内存峰值改观测项）达成 |
-| P5 沙箱 | 分发体积 | release 实测单机 | sidecar 226.2 MiB + worker 9.5 MiB | — | 预算已确认 ≤300 MiB 软上限（2026-12-16） |
+| P5 沙箱 | 分发体积 | release 实测单机（2026-12-16 lancedb 0.30 重建后复测） | sidecar 204.78 MiB + worker 9.47 MiB（较降级前 226.2 MiB 减少 21.42 MiB/-9.5%） | — | 预算已确认 ≤300 MiB 软上限，无体积回归 |
 
 ---
 
