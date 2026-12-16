@@ -196,7 +196,73 @@ pub struct RuntimeNotifyResponse {
     pub elapsed_ms: f64,
 }
 
-/// `runtime.status` 入参（预留：监督外壳状态查询；字段全部可选）。
+/// `runtime.event` 入参（事件透传：与主仓 BackgroundEventMessage 对齐，不解析 payload）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeEventRequest {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub job_id: String,
+    #[serde(default)]
+    pub job_type: String,
+    pub payload: serde_json::Value,
+}
+
+/// `runtime.event` 出参（透传计数；DB 仍是真源）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeEventResponse {
+    pub events: usize,
+    pub elapsed_ms: f64,
+}
+
+/// `runtime.supervise` 入参（进程监督命令：status/stop；restart 需先 stop 再下一条 status 观测）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeSuperviseRequest {
+    pub action: String,
+    #[serde(default)]
+    pub job_id: String,
+}
+
+/// `runtime.supervise` 出参（只报动作与存活状态，不承载业务状态）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeSuperviseResponse {
+    pub action: String,
+    pub alive: bool,
+    pub restarts: usize,
+    pub elapsed_ms: f64,
+}
+
+/// `runtime.watchdog_scan` 入参（P4-3 只读观测：过期 lease 候选与限流计数，不写 DB）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeWatchdogRequest {
+    #[serde(default)]
+    pub now_unix_ms: i64,
+    #[serde(default)]
+    pub jobs: Vec<RuntimeJobLease>,
+}
+
+/// 看门狗扫描的最小 lease 视图（由 Python 侧从 DB 读取后透传，Rust 不查 DB）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeJobLease {
+    pub job_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub lease_expires_at_unix_ms: i64,
+    #[serde(default)]
+    pub attempt_count: i64,
+    #[serde(default)]
+    pub max_attempts: i64,
+}
+
+/// `runtime.watchdog_scan` 出参（过期候选 job_id + 计数；不修改任何状态）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeWatchdogResponse {
+    pub expired_job_ids: Vec<String>,
+    pub running: usize,
+    pub concurrency_limited: bool,
+    pub elapsed_ms: f64,
+}
+
+/// `runtime.status` 入参（监督外壳状态查询；字段全部可选）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuntimeStatusRequest {
     #[serde(default)]

@@ -21,14 +21,14 @@
 | 子项 | 交付物 | 验收要点 | 不做 |
 |---|---|---|---|
 | P4-1 监督器外壳 | Rust sidecar 新增 `runtime.supervise` / `runtime.status` 协议：进程拉起/存活/优雅停机、事件透传（job 通知与事件 JSON 原样转发，不解析业务） | 握手、启停、超时与崩溃可被桥接识别；off 时零行为变化 | 不接管 DB claim/lease（Python 仍是真源） |
-| P4-2 通知通道替换 | Python `BackgroundTransport` 增加 Rust stdio 适配（与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME`（off/shadow/on））；DB 仍是真源、scan 兜底不变 | shadow 下通知条数/时序与 ZMQ 一致；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
+| P4-2 通知通道替换 | 桥接层 `RuntimeStdioTransport` 与主仓 `BackgroundTransport` 同签名（适配器在 `bridge/`，主仓只读不改），与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME`（off/shadow/on）；DB 仍是真源、scan 兜底不变 | shadow 下 Rust 与 Python-transport 条数/时序一致（本地假传输与队列对照）；与真实 ZMQ 的同进程对照未验证（`.venv-asr` 无 pyzmq）；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
 | P4-3 看门狗与配额雏形 | Rust 侧 lease 过期扫描与并发上限（`concurrency` + 每 job timeout 透传）仅做观测/限流计数，不写 DB 状态机 | 过期任务可被检出；限流可计数；异常只回错误帧不杀 sidecar | 不实现退避重试策略（仍由 Python service 执行） |
 
 ## 退出条件（M4）
 
 - 任务不丢不重：重复通知/丢通知注入下，DB 中每个 job 恰好成功 claim 一次（`attempt_count` 与状态机可核对）；shadow 差异为 0。
 - 崩溃自愈：sidecar/worker 被杀后可被监督器重启并继续消费 pending（scan 兜底验证）。
-- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，不等同 M4 达成）。
+- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，不等同 M4 达成）。首期实测基线（2026-12-16，debug sidecar）：sidecar_pid= 8056 working_set_mb= 10.01；连通性：watchdog_scan= {'concurrency_limited': True, 'elapsed_ms': 0.0026, 'expired_job_ids': ['a'], 'running': 2}。
 - 双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）且首期验收通过后，方可标记 M4。
 
 ## 风险与待确认

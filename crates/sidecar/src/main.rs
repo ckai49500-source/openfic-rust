@@ -1,7 +1,7 @@
 //! OpenFic Rust sidecar：stdio 本地 IPC 服务（协议 v1）。
 //!
 //! 传输：stdin/stdout，4 字节大端长度前缀 + UTF-8 JSON；stdout 只写协议帧，日志走 stderr。
-//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure / runtime.notify / runtime.status 请求。
+//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure / runtime.notify / runtime.event / runtime.supervise / runtime.watchdog_scan / runtime.status 请求。
 //! 约束：单帧上限由 openfic-ipc 的 MAX_FRAME_BYTES 控制；握手未完成或版本不匹配返回错误帧。
 //! retrieval.* 在独立线程的 tokio 运行时中执行，避免阻塞分块服务；任一检索失败只回错误帧，不终止进程。
 
@@ -16,8 +16,9 @@ use openfic_ipc::{
     read_frame, write_frame, AsrStatusRequest, AsrStatusResponse, AsrTranscribeRequest,
     AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
     Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest, RetrievalSearchResponse,
-    RuntimeNotifyRequest, RuntimeNotifyResponse, RuntimeStatusRequest, RuntimeStatusResponse,
-    PROTOCOL_VERSION,
+    RuntimeEventRequest, RuntimeEventResponse, RuntimeNotifyRequest,
+    RuntimeNotifyResponse, RuntimeStatusRequest, RuntimeStatusResponse, RuntimeSuperviseRequest,
+    RuntimeSuperviseResponse, RuntimeWatchdogRequest, RuntimeWatchdogResponse, PROTOCOL_VERSION,
 };
 use openfic_retrieval::{SearchMode, SearchRequest};
 use serde_json::{json, Value};
@@ -256,6 +257,96 @@ fn dispatch_runtime_notify(params: Value) -> Result<Value, (&'static str, String
     .map_err(|err| ("internal_error", err.to_string()))
 }
 
+static RUNTIME_RESTARTS: AtomicUsize = AtomicUsize::new(0);
+static RUNTIME_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn dispatch_runtime_event(params: Value) -> Result<Value, (&'static str, String)> {
+    // P4-1 事件透传：只计数并原样接受事件信封，不解析 payload、不写 DB。
+    let params: RuntimeEventRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    if params.event_type.trim().is_empty() || params.job_id.trim().is_empty() {
+        return Err((
+            "invalid_params",
+            "type and job_id must not be empty".to_string(),
+        ));
+    }
+    let started = std::time::Instant::now();
+    let events = RUNTIME_EVENTS.fetch_add(1, Ordering::Relaxed) + 1;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    serde_json::to_value(RuntimeEventResponse { events, elapsed_ms })
+        .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_runtime_supervise(params: Value) -> Result<Value, (&'static str, String)> {
+    // P4-1 监督外壳（进程内）：status/stop 只改外壳标记；真实进程重启由 Python 桥接的 SidecarClient 重连完成。
+    let params: RuntimeSuperviseRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let started = std::time::Instant::now();
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let (alive, restarts) = match params.action.as_str() {
+        "status" => (
+            !RUNTIME_STOPPED.load(Ordering::Relaxed),
+            RUNTIME_RESTARTS.load(Ordering::Relaxed),
+        ),
+        "stop" => {
+            RUNTIME_STOPPED.store(true, Ordering::Relaxed);
+            (false, RUNTIME_RESTARTS.load(Ordering::Relaxed))
+        }
+        "restart" => {
+            RUNTIME_STOPPED.store(true, Ordering::Relaxed);
+            let restarts = RUNTIME_RESTARTS.fetch_add(1, Ordering::Relaxed) + 1;
+            RUNTIME_STOPPED.store(false, Ordering::Relaxed);
+            (true, restarts)
+        }
+        other => {
+            return Err((
+                "invalid_params",
+                format!("unsupported runtime action: {other}"),
+            ))
+        }
+    };
+    serde_json::to_value(RuntimeSuperviseResponse {
+        action: params.action,
+        alive,
+        restarts,
+        elapsed_ms,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_runtime_watchdog(params: Value) -> Result<Value, (&'static str, String)> {
+    // P4-3 只读观测：按透传的 lease 视图检出过期 running，不写 DB、不改状态机。
+    let params: RuntimeWatchdogRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let started = std::time::Instant::now();
+    let now_ms = if params.now_unix_ms > 0 {
+        params.now_unix_ms
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    };
+    let mut expired_job_ids = Vec::new();
+    let mut running = 0usize;
+    for job in &params.jobs {
+        if job.status == "running" {
+            running += 1;
+            if job.lease_expires_at_unix_ms > 0 && job.lease_expires_at_unix_ms < now_ms {
+                expired_job_ids.push(job.job_id.clone());
+            }
+        }
+    }
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    serde_json::to_value(RuntimeWatchdogResponse {
+        concurrency_limited: running > 1,
+        expired_job_ids,
+        running,
+        elapsed_ms,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
 fn dispatch_runtime_status(params: Value) -> Result<Value, (&'static str, String)> {
     let _params: RuntimeStatusRequest =
         serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
@@ -274,6 +365,9 @@ fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
     match request.method.as_str() {
         "chunk.split" => dispatch_chunk(request),
         "runtime.notify" => dispatch_runtime_notify(request.params.clone()),
+        "runtime.event" => dispatch_runtime_event(request.params.clone()),
+        "runtime.supervise" => dispatch_runtime_supervise(request.params.clone()),
+        "runtime.watchdog_scan" => dispatch_runtime_watchdog(request.params.clone()),
         "runtime.status" => dispatch_runtime_status(request.params.clone()),
         "asr.status" => dispatch_asr_status(request.params.clone()),
         "health" => Ok(json!({ "status": "ok" })),
@@ -337,6 +431,9 @@ fn main() {
         methods: vec![
             "chunk.split".to_string(),
             "runtime.notify".to_string(),
+            "runtime.event".to_string(),
+            "runtime.supervise".to_string(),
+            "runtime.watchdog_scan".to_string(),
             "runtime.status".to_string(),
             "retrieval.search".to_string(),
             "retrieval.ensure".to_string(),

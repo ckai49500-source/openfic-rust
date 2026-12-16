@@ -179,6 +179,27 @@ class SidecarClient:
         self.reset()
         raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
+    def runtime_event(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("runtime.event", params, timeout=timeout)
+        if isinstance(response, dict) and "events" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def runtime_supervise(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("runtime.supervise", params, timeout=timeout)
+        if isinstance(response, dict) and "alive" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def runtime_watchdog_scan(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("runtime.watchdog_scan", params, timeout=timeout)
+        if isinstance(response, dict) and "expired_job_ids" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
     def runtime_status(self, params: dict | None = None, timeout: float | None = None) -> dict:
         response = self.request("runtime.status", params or {}, timeout=timeout)
         if isinstance(response, dict) and "ready" in response:

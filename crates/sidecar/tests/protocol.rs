@@ -87,6 +87,9 @@ fn handshake_chunk_health_version() {
         vec![
             "chunk.split",
             "runtime.notify",
+            "runtime.event",
+            "runtime.supervise",
+            "runtime.watchdog_scan",
             "runtime.status",
             "retrieval.search",
             "retrieval.ensure",
@@ -325,6 +328,34 @@ fn runtime_notify_and_status_keep_connection_alive() {
     sc.request("runtime.notify", json!({ "job_id": 123 }));
     let err: ErrorResponse = sc.recv();
     assert_eq!(err.code, "invalid_params");
+
+    sc.request(
+        "runtime.event",
+        json!({ "type": "job_started", "job_id": "job-1", "job_type": "chapter_export", "payload": {"x": 1} }),
+    );
+    let resp: Value = sc.recv();
+    assert_eq!(resp["events"], 1);
+
+    sc.request("runtime.supervise", json!({ "action": "restart" }));
+    let resp: Value = sc.recv();
+    assert_eq!(resp["alive"], true);
+    assert_eq!(resp["restarts"], 1);
+
+    sc.request(
+        "runtime.watchdog_scan",
+        json!({
+            "now_unix_ms": 2000,
+            "jobs": [
+                {"job_id": "a", "status": "running", "lease_expires_at_unix_ms": 1000},
+                {"job_id": "b", "status": "running", "lease_expires_at_unix_ms": 9000},
+                {"job_id": "c", "status": "pending", "lease_expires_at_unix_ms": 1000}
+            ]
+        }),
+    );
+    let resp: Value = sc.recv();
+    assert_eq!(resp["expired_job_ids"], json!(["a"]));
+    assert_eq!(resp["running"], 2);
+    assert_eq!(resp["concurrency_limited"], true);
 
     sc.request("health", Value::Null);
     let health: Value = sc.recv();
