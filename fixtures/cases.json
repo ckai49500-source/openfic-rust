@@ -1,0 +1,16 @@
+{
+  "cases": [
+    { "name": "empty", "chunk_size": 800, "chunk_overlap": 100 },
+    { "name": "single_paragraph_short", "chunk_size": 800, "chunk_overlap": 100 },
+    { "name": "single_newline_paragraphs", "chunk_size": 40, "chunk_overlap": 0 },
+    { "name": "double_newline_paragraphs", "chunk_size": 40, "chunk_overlap": 0 },
+    { "name": "mixed_separators", "chunk_size": 60, "chunk_overlap": 10 },
+    { "name": "crlf_paragraphs", "chunk_size": 40, "chunk_overlap": 0 },
+    { "name": "long_paragraph", "chunk_size": 50, "chunk_overlap": 10 },
+    { "name": "overlap_boundary", "chunk_size": 6, "chunk_overlap": 3 },
+    { "name": "cjk_emoji", "chunk_size": 30, "chunk_overlap": 5 },
+    { "name": "trailing_whitespace", "chunk_size": 30, "chunk_overlap": 0 },
+    { "name": "blank_lines_only", "chunk_size": 20, "chunk_overlap": 0 },
+    { "name": "config_clamp", "chunk_size": 5, "chunk_overlap": 99 }
+  ]
+}

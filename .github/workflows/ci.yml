@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: ["main", "phase/**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: windows (fmt / clippy / test / audit)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clean sherpa prebuilt cache
+        shell: pwsh
+        run: |
+          $lib = Get-ChildItem target/sherpa-onnx-prebuilt -Recurse -Filter sherpa-onnx-c-api.lib -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lib) { Remove-Item target/sherpa-onnx-prebuilt -Recurse -Force -ErrorAction SilentlyContinue }
+      - uses: taiki-e/install-action@protoc
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      - uses: taiki-e/install-action@cargo-audit
+      - name: audit
+        # 忽略 5 条 unmaintained 告警（无修复版本）：RUSTSEC-2026-0555/0543/0542、RUSTSEC-2024-0436/0449；真实漏洞仍失败。
+        run: cargo audit --ignore RUSTSEC-2026-0555 --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0542 --ignore RUSTSEC-2024-0436 --ignore RUSTSEC-2024-0449
+
+  linux-smoke:
+    name: linux (build / test smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: clean sherpa prebuilt cache
+        run: |
+          if ! ls target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a >/dev/null 2>&1; then rm -rf target/sherpa-onnx-prebuilt; fi
+      - uses: taiki-e/install-action@protoc
+      - name: build
+        run: cargo build --workspace
+      - name: test
+        run: cargo test --workspace

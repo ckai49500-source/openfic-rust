@@ -1,0 +1,24 @@
+[package]
+name = "openfic-sidecar"
+description = "OpenFic Rust sidecar 可执行程序（P1-4 实现 stdio 服务）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openfic-sidecar"
+path = "src/main.rs"
+
+[dependencies]
+openfic-ipc = { path = "../ipc" }
+openfic-chunking = { path = "../chunking" }
+openfic-retrieval = { path = "../retrieval" }
+openfic-asr = { path = "../asr" }
+openfic-sandbox = { path = "../sandbox" }
+base64 = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+serde.workspace = true

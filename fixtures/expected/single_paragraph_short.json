@@ -1,0 +1,10 @@
+{
+  "name": "single_paragraph_short",
+  "chunk_size": 800,
+  "chunk_overlap": 100,
+  "input_sha256": "bda9caeb70b1517a91e9ccc64e27e1d11fc7904f255fbd013dc743bd45295365",
+  "chunk_sha256": [
+    "bda9caeb70b1517a91e9ccc64e27e1d11fc7904f255fbd013dc743bd45295365"
+  ],
+  "separator": "\n"
+}

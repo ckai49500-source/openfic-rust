@@ -1,0 +1,10 @@
+{
+  "name": "trailing_whitespace",
+  "chunk_size": 30,
+  "chunk_overlap": 0,
+  "input_sha256": "a7f401816ddb34c258b9c070fac2f97ab8fbdf68e08208150f54ee56abf778b8",
+  "chunk_sha256": [
+    "019ac79a007d98597650fd19d10c81c935e930080395b28d66b00bfdeee8c3d8"
+  ],
+  "separator": "\n\n"
+}

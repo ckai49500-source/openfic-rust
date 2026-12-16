@@ -1,0 +1,13 @@
+[package]
+name = "openfic-chunking"
+description = "OpenFic 分块的 Rust 移植（与 Python RecursiveCharacterChunker 逐块等价）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true

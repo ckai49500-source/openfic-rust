@@ -1,0 +1,10 @@
+{
+  "name": "mixed_separators",
+  "chunk_size": 60,
+  "chunk_overlap": 10,
+  "input_sha256": "8201a1e21013ee8ca3bd868482f70a751810802332c90661a8e819cd300270a2",
+  "chunk_sha256": [
+    "8201a1e21013ee8ca3bd868482f70a751810802332c90661a8e819cd300270a2"
+  ],
+  "separator": "\n\n"
+}

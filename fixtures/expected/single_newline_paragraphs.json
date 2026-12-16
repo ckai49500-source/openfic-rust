@@ -1,0 +1,11 @@
+{
+  "name": "single_newline_paragraphs",
+  "chunk_size": 40,
+  "chunk_overlap": 0,
+  "input_sha256": "84e773e30f0958243e6ad854d9f781ab4504834f24b2c72ea749ddba734b94d4",
+  "chunk_sha256": [
+    "2e0d6a335ab5628eabf9100bb6a3be9f56b4883b87d48dfc0846b5637465690f",
+    "5c91ab59b085f7444b7583d5aeb0388e3b833de784e6d5b139b4ec27290e30e3"
+  ],
+  "separator": "\n"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "overlap_boundary",
+  "chunk_size": 6,
+  "chunk_overlap": 3,
+  "input_sha256": "437aa54a70f89a92c5fe5ef6e3012beb1d3fbfde6bf371ed36fcd2bc15402d2e",
+  "chunk_sha256": [
+    "2e286498ea02447b3339ec72775ba237ad463fb83c6ac3495d77b59fc1404b56",
+    "cd319c7c75833aa65650f42e1399b0758745b245ca39652cbdc87fb1dd9dae54"
+  ],
+  "separator": "\n\n"
+}

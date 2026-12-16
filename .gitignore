@@ -5,6 +5,10 @@
 
 # Python（桥接/脚本）
 /.venv/
+/.venv-p2ref/
+/.venv-asr/
+/.tmp/
+/.tmp-lance-src/
 __pycache__/
 *.py[cod]
 
@@ -17,6 +21,16 @@ node_modules/
 .env
 .env.*
 !.env.example
+
+# 私有语料（仅本地，禁止提交；仓库内只放哈希清单）
+/fixtures/private/
+
+# PyO3 本地构建产物（bridge/_pyo3 为本地复制目录；target/release/*.dll 为临时原文）
+/bridge/_pyo3/
+*.pyd
+*.dll
+*.dylib
+*.so
 
 # 构建产物
 /dist/

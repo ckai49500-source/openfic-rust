@@ -1,0 +1,20 @@
+[package]
+name = "openfic-sandbox"
+description = "OpenFic 插件沙箱（Phase 5）：manifest 校验、状态机、process/wasm 隔离与审计"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "openfic-wasm-worker"
+path = "src/bin/openfic_wasm_worker.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+wasmtime = { version = "36", default-features = false, features = ["cranelift", "runtime"] }
+
+[dev-dependencies]
+wat = "1"
