@@ -86,6 +86,8 @@ fn handshake_chunk_health_version() {
         ready.methods,
         vec![
             "chunk.split",
+            "runtime.notify",
+            "runtime.status",
             "retrieval.search",
             "retrieval.ensure",
             "asr.transcribe",
@@ -288,6 +290,41 @@ fn retrieval_error_keeps_connection_alive() {
     );
     let err: ErrorResponse = sc.recv();
     assert_eq!(err.code, "retrieval_error", "message={}", err.message);
+
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn runtime_notify_and_status_keep_connection_alive() {
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+
+    sc.request("runtime.notify", json!({ "job_id": "job-1" }));
+    let resp: Value = sc.recv();
+    assert_eq!(resp["job_id"], "job-1");
+    assert_eq!(resp["notifications"], 1);
+
+    sc.request("runtime.notify", json!({ "job_id": "job-1" }));
+    let resp: Value = sc.recv();
+    assert_eq!(resp["notifications"], 2);
+
+    sc.request("runtime.status", json!({}));
+    let status: Value = sc.recv();
+    assert_eq!(status["ready"], true);
+    assert_eq!(status["notifications"], 2);
+    assert_eq!(status["events"], 0);
+
+    sc.request("runtime.notify", json!({ "job_id": "  " }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
+
+    sc.request("runtime.notify", json!({ "job_id": 123 }));
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "invalid_params");
 
     sc.request("health", Value::Null);
     let health: Value = sc.recv();

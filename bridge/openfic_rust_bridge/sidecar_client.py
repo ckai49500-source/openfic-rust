@@ -172,6 +172,20 @@ class SidecarClient:
         self.reset()
         raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
+    def runtime_notify(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("runtime.notify", params, timeout=timeout)
+        if isinstance(response, dict) and "notifications" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def runtime_status(self, params: dict | None = None, timeout: float | None = None) -> dict:
+        response = self.request("runtime.status", params or {}, timeout=timeout)
+        if isinstance(response, dict) and "ready" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
     def retrieval_ensure(self, params: dict, timeout: float | None = None) -> dict:
         response = self.request("retrieval.ensure", params, timeout=timeout)
         if isinstance(response, dict) and response.get("status") == "ready":

@@ -181,6 +181,37 @@ pub struct AsrStatusResponse {
     pub version: String,
 }
 
+/// `runtime.notify` 入参（与主仓 transport.messages.JobNotification 对齐；只传 job_id）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeNotifyRequest {
+    pub job_id: String,
+}
+
+/// `runtime.notify` 出参（透传计数，不承载任务体；DB 仍是真源）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeNotifyResponse {
+    #[serde(default)]
+    pub job_id: String,
+    pub notifications: usize,
+    pub elapsed_ms: f64,
+}
+
+/// `runtime.status` 入参（预留：监督外壳状态查询；字段全部可选）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RuntimeStatusRequest {
+    #[serde(default)]
+    pub job_id: String,
+}
+
+/// `runtime.status` 出参（只报外壳启停与透传计数，不含任务正文）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeStatusResponse {
+    pub ready: bool,
+    pub notifications: usize,
+    pub events: usize,
+    pub elapsed_ms: f64,
+}
+
 /// 错误响应。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorResponse {

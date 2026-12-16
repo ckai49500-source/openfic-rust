@@ -1,12 +1,14 @@
 //! OpenFic Rust sidecar：stdio 本地 IPC 服务（协议 v1）。
 //!
 //! 传输：stdin/stdout，4 字节大端长度前缀 + UTF-8 JSON；stdout 只写协议帧，日志走 stderr。
-//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure 请求。
+//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure / runtime.notify / runtime.status 请求。
 //! 约束：单帧上限由 openfic-ipc 的 MAX_FRAME_BYTES 控制；握手未完成或版本不匹配返回错误帧。
 //! retrieval.* 在独立线程的 tokio 运行时中执行，避免阻塞分块服务；任一检索失败只回错误帧，不终止进程。
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::OnceLock;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use openfic_chunking::{split_text, ChunkerConfig};
@@ -14,6 +16,7 @@ use openfic_ipc::{
     read_frame, write_frame, AsrStatusRequest, AsrStatusResponse, AsrTranscribeRequest,
     AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
     Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest, RetrievalSearchResponse,
+    RuntimeNotifyRequest, RuntimeNotifyResponse, RuntimeStatusRequest, RuntimeStatusResponse,
     PROTOCOL_VERSION,
 };
 use openfic_retrieval::{SearchMode, SearchRequest};
@@ -231,9 +234,47 @@ fn dispatch_asr_thread(request: &Request, tx: &mpsc::Sender<Result<Value, (Strin
     });
 }
 
+static RUNTIME_NOTIFICATIONS: AtomicUsize = AtomicUsize::new(0);
+static RUNTIME_EVENTS: AtomicUsize = AtomicUsize::new(0);
+static RUNTIME_STARTED: OnceLock<std::time::Instant> = OnceLock::new();
+
+fn dispatch_runtime_notify(params: Value) -> Result<Value, (&'static str, String)> {
+    // P4-1 首期只做透传计数：转发 job_id 通知，不解析任务体、不写 DB（Python 仍是真源）。
+    let params: RuntimeNotifyRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    if params.job_id.trim().is_empty() {
+        return Err(("invalid_params", "job_id must not be empty".to_string()));
+    }
+    let started = std::time::Instant::now();
+    let notifications = RUNTIME_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    serde_json::to_value(RuntimeNotifyResponse {
+        job_id: params.job_id,
+        notifications,
+        elapsed_ms,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_runtime_status(params: Value) -> Result<Value, (&'static str, String)> {
+    let _params: RuntimeStatusRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let started = std::time::Instant::now();
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    serde_json::to_value(RuntimeStatusResponse {
+        ready: true,
+        notifications: RUNTIME_NOTIFICATIONS.load(Ordering::Relaxed),
+        events: RUNTIME_EVENTS.load(Ordering::Relaxed),
+        elapsed_ms,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
 fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
     match request.method.as_str() {
         "chunk.split" => dispatch_chunk(request),
+        "runtime.notify" => dispatch_runtime_notify(request.params.clone()),
+        "runtime.status" => dispatch_runtime_status(request.params.clone()),
         "asr.status" => dispatch_asr_status(request.params.clone()),
         "health" => Ok(json!({ "status": "ok" })),
         "version" => Ok(json!({
@@ -245,6 +286,7 @@ fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
 }
 
 fn main() {
+    let _ = RUNTIME_STARTED.set(std::time::Instant::now());
     let stdout = io::stdout();
     let mut writer = stdout.lock();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -294,6 +336,8 @@ fn main() {
         server_version: env!("CARGO_PKG_VERSION").to_string(),
         methods: vec![
             "chunk.split".to_string(),
+            "runtime.notify".to_string(),
+            "runtime.status".to_string(),
             "retrieval.search".to_string(),
             "retrieval.ensure".to_string(),
             "asr.transcribe".to_string(),
