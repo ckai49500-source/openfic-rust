@@ -14,7 +14,7 @@
 | 文件边界 | 公开资源根 + 插件私有目录之外一律拒绝；路径规范化后必须仍在允许根内，逃逸记 `path_escape_denied` 审计 |
 | 网络边界 | 声明 `network` 能力且主机在 `network_hosts` allowlist 内才允许外联意图；未声明一律拒绝（记 `network_denied`）。子进程本身不做系统级断网，隔离靠协议前拦截 + 进程边界 |
 | 状态机 | `installed -> validated -> enabled(running) -> disabled`；崩溃 `crashed` 自动禁用并退避（计数落审计）；越权/超配额重复触发转 `quarantined` 需人工解除语义由 host 侧保留，Rust 只回报状态与原因 |
-| 审计 | 每次 validate/invoke/supervise 记录：plugin_id、能力、耗时、结果码、配额消耗计数；只保留计数与哈希，不记 payload 正文与密钥。**审计契约（落实 C-2）**：字段=`AuditRecord{plugin_id, action, capability, result(错误码), elapsed_ms, quota_used(=invoke 时 in_flight)}`；环容量=**200 条/插件 runtime，超出从头丢弃（drain），仅内存环不落盘**；读取=`plugin.audit` 返回该 runtime 当前环快照。局限：无时间戳、跨重启不持久；「可追溯」=单进程生命周期内可还原最近 200 次操作的插件/能力/结果码，不等于全量审计日志 |
+| 审计 | 每次 validate/invoke/supervise 记录：plugin_id、能力、耗时、结果码、配额消耗计数；只保留计数与哈希，不记 payload 正文与密钥。**审计契约**：字段=`AuditRecord{plugin_id, action, capability, result(错误码), elapsed_ms, quota_used(=invoke 时 in_flight)}`；环容量=**200 条/插件 runtime，超出从头丢弃（drain），仅内存环不落盘**；读取=`plugin.audit` 返回该 runtime 当前环快照。局限：无时间戳、跨重启不持久；「可追溯」=单进程生命周期内可还原最近 200 次操作的插件/能力/结果码，不等于全量审计日志 |
 | 回滚 | `OPENFIC_RUST_PLUGIN_SANDBOX=off\|shadow\|on`；off 时只走现有 Python host，行为零变化；旧 manifest 无新字段仍可 validate |
 
 ## 首期交付拆分
