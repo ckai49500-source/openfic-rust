@@ -207,6 +207,34 @@ class SidecarClient:
         self.reset()
         raise SidecarError(f"sidecar 响应格式错误: {response!r}")
 
+    def plugin_validate(self, manifest_json: str, timeout: float | None = None) -> dict:
+        response = self.request("plugin.validate", {"manifest_json": manifest_json}, timeout=timeout)
+        if isinstance(response, dict) and "plugin_id" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def plugin_invoke(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("plugin.invoke", params, timeout=timeout)
+        if isinstance(response, dict) and "result" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def plugin_supervise(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("plugin.supervise", params, timeout=timeout)
+        if isinstance(response, dict) and "alive" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
+    def plugin_audit(self, params: dict, timeout: float | None = None) -> dict:
+        response = self.request("plugin.audit", params, timeout=timeout)
+        if isinstance(response, dict) and "records" in response:
+            return response
+        self.reset()
+        raise SidecarError(f"sidecar 响应格式错误: {response!r}")
+
     def retrieval_ensure(self, params: dict, timeout: float | None = None) -> dict:
         response = self.request("retrieval.ensure", params, timeout=timeout)
         if isinstance(response, dict) and response.get("status") == "ready":

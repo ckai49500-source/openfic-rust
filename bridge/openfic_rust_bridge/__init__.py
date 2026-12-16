@@ -29,6 +29,7 @@ from .pyo3_client import Pyo3Client, default_pyo3_module_path
 from .asr_shadow import AsrShadowBridge, validate_pcm_base64
 from .retrieval_shadow import RetrievalShadowBridge, compare_hits
 from .runtime_shadow import RuntimeShadowBridge, RuntimeStdioTransport, SidecarSupervisor
+from .plugin_shadow import PluginSandboxBridge
 from .sidecar_client import SidecarClient, SidecarError
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "RuntimeShadowBridge",
     "RuntimeStdioTransport",
     "SidecarSupervisor",
+    "PluginSandboxBridge",
     "load_python_chunking",
     "default_sidecar_path",
     "DEFAULT_CHUNKING_PY",

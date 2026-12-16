@@ -91,6 +91,10 @@ fn handshake_chunk_health_version() {
             "runtime.supervise",
             "runtime.watchdog_scan",
             "runtime.status",
+            "plugin.validate",
+            "plugin.invoke",
+            "plugin.supervise",
+            "plugin.audit",
             "retrieval.search",
             "retrieval.ensure",
             "asr.transcribe",
@@ -487,5 +491,107 @@ fn eof_before_hello_exits_cleanly() {
         .read_to_end(&mut output)
         .expect("读取 stdout 失败");
     assert!(output.is_empty(), "握手前关闭不应输出任何字节");
+    assert_eq!(sc.wait_exit(), 0);
+}
+
+#[test]
+fn plugin_validate_and_capability_denied() {
+    let mut sc = Sidecar::spawn();
+    let ready = sc.hello();
+    assert!(ready.methods.iter().any(|m| m == "plugin.validate"));
+    let manifest = json!({
+        "id": "proto-plugin", "name": "Proto", "version": "1.0.0", "api_version": 1,
+        "entry": "main.py", "resources": ["panel"], "capabilities": ["storage"]
+    });
+    sc.request(
+        "plugin.validate",
+        json!({ "manifest_json": manifest.to_string() }),
+    );
+    let resp: Value = sc.recv();
+    assert_eq!(resp["valid"], json!(true));
+    assert_eq!(resp["plugin_id"], json!("proto-plugin"));
+    assert_eq!(resp["entry_kind"], json!("python"));
+    // 未声明能力 -> capability_denied；未知插件再查 audit 保持连接存活。
+    sc.request(
+        "plugin.invoke",
+        json!({ "plugin_id": "proto-plugin", "capability": "secrets", "payload": {} }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "capability_denied", "message={}", err.message);
+    sc.request("plugin.audit", json!({ "plugin_id": "proto-plugin" }));
+    let audit: Value = sc.recv();
+    assert!(audit["records"].is_array());
+    sc.request("health", Value::Null);
+    let health: Value = sc.recv();
+    assert_eq!(health["status"], "ok");
+    assert_eq!(sc.wait_exit(), 0);
+}
+#[test]
+fn plugin_process_full_chain() {
+    // process 全链路：validate（不启动）-> supervise start -> invoke -> restart(pid变化) -> audit 同时含 ok 与 capability_denied
+    let Some(py) = std::env::var_os("OPENFIC_TEST_PYTHON") else {
+        return;
+    };
+    let helper = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../sandbox/tests/process_echo_helper.py");
+    if !helper.exists() {
+        return;
+    }
+    let mut sc = Sidecar::spawn();
+    sc.hello();
+    let manifest = json!({
+        "id": "proc-plugin", "name": "Proc", "version": "1.0.0", "api_version": 1,
+        "entry": {"kind": "process", "command": [py.to_string_lossy().to_string(), helper.to_string_lossy().to_string()]},
+        "resources": ["panel"], "capabilities": ["storage"],
+        "resource_limits": {"timeout_seconds": 10, "memory_bytes": 536870912, "fuel": 0, "max_concurrent": 4}
+    });
+    sc.request(
+        "plugin.validate",
+        json!({ "manifest_json": manifest.to_string() }),
+    );
+    let resp: Value = sc.recv();
+    assert_eq!(resp["valid"], json!(true), "resp={resp}");
+    assert_eq!(resp["entry_kind"], json!("process"));
+    sc.request(
+        "plugin.supervise",
+        json!({ "plugin_id": "proc-plugin", "action": "start" }),
+    );
+    let sup: Value = sc.recv();
+    assert_eq!(sup["alive"], json!(true), "sup={sup}");
+    let pid1 = sup["pid"].as_u64().expect("pid after start");
+    sc.request("plugin.invoke", json!({ "plugin_id": "proc-plugin", "capability": "storage", "payload": {"mode": "echo", "v": 7} }));
+    let inv: Value = sc.recv();
+    assert_eq!(inv["result"]["echo"]["v"], json!(7), "inv={inv}");
+    sc.request(
+        "plugin.invoke",
+        json!({ "plugin_id": "proc-plugin", "capability": "secrets", "payload": {} }),
+    );
+    let err: ErrorResponse = sc.recv();
+    assert_eq!(err.code, "capability_denied", "message={}", err.message);
+    sc.request(
+        "plugin.supervise",
+        json!({ "plugin_id": "proc-plugin", "action": "restart" }),
+    );
+    let sup2: Value = sc.recv();
+    let pid2 = sup2["pid"].as_u64().expect("pid after restart");
+    assert_ne!(pid1, pid2);
+    sc.request("plugin.audit", json!({ "plugin_id": "proc-plugin" }));
+    let audit: Value = sc.recv();
+    let results: Vec<String> = audit["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .filter_map(|r| r["result"].as_str().map(|s| s.to_string()))
+        .collect();
+    assert!(results.iter().any(|r| r == "ok"), "audit={audit}");
+    assert!(
+        results.iter().any(|r| r == "capability_denied"),
+        "audit={audit}"
+    );
+    sc.request(
+        "plugin.supervise",
+        json!({ "plugin_id": "proc-plugin", "action": "stop" }),
+    );
+    let _stop: Value = sc.recv();
     assert_eq!(sc.wait_exit(), 0);
 }

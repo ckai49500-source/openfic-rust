@@ -1,7 +1,7 @@
 //! OpenFic Rust sidecar：stdio 本地 IPC 服务（协议 v1）。
 //!
 //! 传输：stdin/stdout，4 字节大端长度前缀 + UTF-8 JSON；stdout 只写协议帧，日志走 stderr。
-//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure / runtime.notify / runtime.event / runtime.supervise / runtime.watchdog_scan / runtime.status 请求。
+//! 交互：hello 握手 -> ready；随后可按帧发送 chunk.split / health / version / retrieval.search / retrieval.ensure / runtime.notify / runtime.event / runtime.supervise / runtime.watchdog_scan / runtime.status / plugin.validate / plugin.invoke / plugin.supervise / plugin.audit 请求。
 //! 约束：单帧上限由 openfic-ipc 的 MAX_FRAME_BYTES 控制；握手未完成或版本不匹配返回错误帧。
 //! retrieval.* 在独立线程的 tokio 运行时中执行，避免阻塞分块服务；任一检索失败只回错误帧，不终止进程。
 
@@ -14,14 +14,19 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use openfic_chunking::{split_text, ChunkerConfig};
 use openfic_ipc::{
     read_frame, write_frame, AsrStatusRequest, AsrStatusResponse, AsrTranscribeRequest,
-    AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
-    Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest, RetrievalSearchResponse,
-    RuntimeEventRequest, RuntimeEventResponse, RuntimeNotifyRequest, RuntimeNotifyResponse,
-    RuntimeStatusRequest, RuntimeStatusResponse, RuntimeSuperviseRequest, RuntimeSuperviseResponse,
-    RuntimeWatchdogRequest, RuntimeWatchdogResponse, PROTOCOL_VERSION,
+    AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello,
+    PluginAuditRequest, PluginAuditResponse, PluginInvokeRequest, PluginInvokeResponse,
+    PluginSuperviseRequest, PluginSuperviseResponse, PluginValidateRequest, PluginValidateResponse,
+    Ready, Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest,
+    RetrievalSearchResponse, RuntimeEventRequest, RuntimeEventResponse, RuntimeNotifyRequest,
+    RuntimeNotifyResponse, RuntimeStatusRequest, RuntimeStatusResponse, RuntimeSuperviseRequest,
+    RuntimeSuperviseResponse, RuntimeWatchdogRequest, RuntimeWatchdogResponse, PROTOCOL_VERSION,
 };
 use openfic_retrieval::{SearchMode, SearchRequest};
+use openfic_sandbox::{EntryKind, ManifestSpec, PluginRuntime, ProcessSandbox, WasmSandbox};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex};
 
 fn write_error<W: Write>(writer: &mut W, code: &str, message: &str) {
     let _ = write_frame(
@@ -372,6 +377,343 @@ fn dispatch_runtime_status(params: Value) -> Result<Value, (&'static str, String
     .map_err(|err| ("internal_error", err.to_string()))
 }
 
+static PLUGIN_RUNTIMES: OnceLock<StdMutex<HashMap<String, Arc<StdMutex<PluginRuntime>>>>> =
+    OnceLock::new();
+static PLUGIN_PROCESSES: OnceLock<StdMutex<HashMap<String, Arc<StdMutex<ProcessSandbox>>>>> =
+    OnceLock::new();
+static PLUGIN_WASMS: OnceLock<StdMutex<HashMap<String, Arc<StdMutex<WasmSandbox>>>>> =
+    OnceLock::new();
+
+fn plugin_runtimes() -> &'static StdMutex<HashMap<String, Arc<StdMutex<PluginRuntime>>>> {
+    PLUGIN_RUNTIMES.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+fn plugin_processes() -> &'static StdMutex<HashMap<String, Arc<StdMutex<ProcessSandbox>>>> {
+    PLUGIN_PROCESSES.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+fn plugin_wasms() -> &'static StdMutex<HashMap<String, Arc<StdMutex<WasmSandbox>>>> {
+    PLUGIN_WASMS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn sandbox_err(err: openfic_sandbox::SandboxError) -> (&'static str, String) {
+    (err.code(), err.to_string())
+}
+
+fn dispatch_plugin_validate(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: PluginValidateRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let spec: ManifestSpec = serde_json::from_str(&params.manifest_json)
+        .map_err(|err| ("invalid_params", err.to_string()))?;
+    let plugin_id = spec.id.clone();
+    let kind = spec.entry.kind();
+    let entry_kind = match kind {
+        EntryKind::Python => "python",
+        EntryKind::Process => "process",
+        EntryKind::Wasm => "wasm",
+    }
+    .to_string();
+    // 只校验并登记，绝不在 validate 阶段启动不可信入口（模块/命令的执行留到 supervise start）。
+    let mut runtime = PluginRuntime::new(spec).map_err(sandbox_err)?;
+    runtime.validate().map_err(sandbox_err)?;
+    plugin_runtimes()
+        .lock()
+        .unwrap()
+        .insert(plugin_id.clone(), Arc::new(StdMutex::new(runtime)));
+    serde_json::to_value(PluginValidateResponse {
+        plugin_id,
+        valid: true,
+        code: String::new(),
+        message: String::new(),
+        entry_kind,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_plugin_invoke(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: PluginInvokeRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let started = std::time::Instant::now();
+    let proc_arc = plugin_processes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned();
+    if let Some(proc_arc) = proc_arc {
+        let mut guard = proc_arc.lock().unwrap();
+        let result = guard
+            .invoke(&params.capability, params.payload)
+            .map_err(sandbox_err)?;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        return serde_json::to_value(PluginInvokeResponse {
+            plugin_id: params.plugin_id,
+            result,
+            elapsed_ms,
+        })
+        .map_err(|err| ("internal_error", err.to_string()));
+    }
+    let wasm_arc = plugin_wasms()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned();
+    if let Some(wasm_arc) = wasm_arc {
+        let mut guard = wasm_arc.lock().unwrap();
+        let result = guard
+            .invoke(&params.capability, params.payload)
+            .map_err(sandbox_err)?;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        return serde_json::to_value(PluginInvokeResponse {
+            plugin_id: params.plugin_id,
+            result,
+            elapsed_ms,
+        })
+        .map_err(|err| ("internal_error", err.to_string()));
+    }
+    let runtime_arc = plugin_runtimes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned()
+        .ok_or_else(|| {
+            (
+                "not_running",
+                format!("unknown plugin: {}", params.plugin_id),
+            )
+        })?;
+    let rt = runtime_arc.lock().unwrap();
+    rt.check_capability(&params.capability)
+        .map_err(sandbox_err)?;
+    Err((
+        "not_running",
+        format!(
+            "plugin {} is {} (not started in this shell)",
+            params.plugin_id,
+            rt.state.as_str()
+        ),
+    ))
+}
+
+fn dispatch_plugin_supervise(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: PluginSuperviseRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    let action = params.action.as_str();
+    let base_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    // wasm：仅 start/restart 时构造 WasmSandbox（读模块字节）；status/stop 只读/清理登记。
+    let wasm_spec = {
+        let runtimes = plugin_runtimes().lock().unwrap();
+        runtimes
+            .get(&params.plugin_id)
+            .map(|arc| arc.lock().unwrap().spec.clone())
+    };
+    if let Some(spec) = wasm_spec.filter(|sp| sp.entry.kind() == EntryKind::Wasm) {
+        match action {
+            "start" | "restart" => {
+                let sandbox = WasmSandbox::new(spec, base_dir).map_err(sandbox_err)?;
+                plugin_wasms()
+                    .lock()
+                    .unwrap()
+                    .insert(params.plugin_id.clone(), Arc::new(StdMutex::new(sandbox)));
+            }
+            "stop" => {
+                plugin_wasms().lock().unwrap().remove(&params.plugin_id);
+            }
+            "status" => {}
+            other => {
+                return Err((
+                    "invalid_params",
+                    format!("unsupported plugin action: {other}"),
+                ))
+            }
+        }
+        let alive = plugin_wasms()
+            .lock()
+            .unwrap()
+            .contains_key(&params.plugin_id);
+        let state = if alive { "running" } else { "disabled" }.to_string();
+        return serde_json::to_value(PluginSuperviseResponse {
+            plugin_id: params.plugin_id,
+            action: action.to_string(),
+            state,
+            alive,
+            restarts: if action == "restart" { 1 } else { 0 },
+            pid: None,
+        })
+        .map_err(|err| ("internal_error", err.to_string()));
+    }
+    let proc_arc = plugin_processes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned();
+    // process：start/restart 时从已验证 runtime 构造并拉起（validate 不启动）。
+    if proc_arc.is_none() && (action == "start" || action == "restart") {
+        let spec = {
+            let runtimes = plugin_runtimes().lock().unwrap();
+            runtimes
+                .get(&params.plugin_id)
+                .map(|arc| arc.lock().unwrap().spec.clone())
+        };
+        if let Some(spec) = spec.filter(|sp| sp.entry.kind() == EntryKind::Process) {
+            let mut sandbox = ProcessSandbox::new(spec, base_dir).map_err(sandbox_err)?;
+            sandbox.start().map_err(sandbox_err)?;
+            plugin_processes()
+                .lock()
+                .unwrap()
+                .insert(params.plugin_id.clone(), Arc::new(StdMutex::new(sandbox)));
+        }
+    }
+    let proc_arc = plugin_processes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned();
+    let (alive, restarts, pid, state) = if let Some(proc_arc) = proc_arc {
+        let mut guard = proc_arc.lock().unwrap();
+        match action {
+            "status" => {
+                let a = guard.is_alive();
+                let runtime_arc = guard.runtime();
+                let rt = runtime_arc.lock().unwrap();
+                (a, rt.restarts, guard.pid(), rt.state.as_str().to_string())
+            }
+            "stop" => {
+                guard.stop();
+                (
+                    false,
+                    guard.runtime().lock().unwrap().restarts,
+                    None,
+                    "disabled".to_string(),
+                )
+            }
+            "restart" => {
+                guard.stop();
+                guard.start().map_err(sandbox_err)?;
+                let a = guard.is_alive();
+                let runtime_arc = guard.runtime();
+                let rt = runtime_arc.lock().unwrap();
+                (
+                    a,
+                    rt.restarts + 1,
+                    guard.pid(),
+                    rt.state.as_str().to_string(),
+                )
+            }
+            "start" => {
+                guard.start().map_err(sandbox_err)?;
+                let a = guard.is_alive();
+                let runtime_arc = guard.runtime();
+                let rt = runtime_arc.lock().unwrap();
+                (a, rt.restarts, guard.pid(), rt.state.as_str().to_string())
+            }
+            other => {
+                return Err((
+                    "invalid_params",
+                    format!("unsupported plugin action: {other}"),
+                ))
+            }
+        }
+    } else if action == "status" {
+        match plugin_runtimes()
+            .lock()
+            .unwrap()
+            .get(&params.plugin_id)
+            .cloned()
+        {
+            Some(arc) => {
+                let rt = arc.lock().unwrap();
+                (false, rt.restarts, None, rt.state.as_str().to_string())
+            }
+            None => {
+                return Err((
+                    "not_running",
+                    format!("unknown plugin: {}", params.plugin_id),
+                ))
+            }
+        }
+    } else {
+        return Err((
+            "not_running",
+            format!("plugin {} not started", params.plugin_id),
+        ));
+    };
+    serde_json::to_value(PluginSuperviseResponse {
+        plugin_id: params.plugin_id,
+        action: action.to_string(),
+        state,
+        alive,
+        restarts,
+        pid,
+    })
+    .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_plugin_audit(params: Value) -> Result<Value, (&'static str, String)> {
+    let params: PluginAuditRequest =
+        serde_json::from_value(params).map_err(|err| ("invalid_params", err.to_string()))?;
+    if let Some(wasm_arc) = plugin_wasms()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned()
+    {
+        let wasm_guard = wasm_arc.lock().unwrap();
+        let runtime_arc = wasm_guard.runtime();
+        let rt = runtime_arc.lock().unwrap();
+        let records = rt
+            .audit
+            .iter()
+            .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+            .collect();
+        return serde_json::to_value(PluginAuditResponse { records })
+            .map_err(|err| ("internal_error", err.to_string()));
+    }
+    if let Some(proc_arc) = plugin_processes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned()
+    {
+        let proc_guard = proc_arc.lock().unwrap();
+        let runtime_arc = proc_guard.runtime();
+        let rt = runtime_arc.lock().unwrap();
+        let records = rt
+            .audit
+            .iter()
+            .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+            .collect();
+        return serde_json::to_value(PluginAuditResponse { records })
+            .map_err(|err| ("internal_error", err.to_string()));
+    }
+    let runtime_arc = plugin_runtimes()
+        .lock()
+        .unwrap()
+        .get(&params.plugin_id)
+        .cloned()
+        .ok_or_else(|| {
+            (
+                "not_running",
+                format!("unknown plugin: {}", params.plugin_id),
+            )
+        })?;
+    let rt = runtime_arc.lock().unwrap();
+    let records = rt
+        .audit
+        .iter()
+        .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+        .collect();
+    serde_json::to_value(PluginAuditResponse { records })
+        .map_err(|err| ("internal_error", err.to_string()))
+}
+
+fn dispatch_plugin_thread(request: &Request, tx: &mpsc::Sender<Result<Value, (String, String)>>) {
+    let sender = tx.clone();
+    let params = request.params.clone();
+    std::thread::spawn(move || {
+        let result =
+            dispatch_plugin_invoke(params).map_err(|(code, message)| (code.to_string(), message));
+        let _ = sender.send(result);
+    });
+}
+
 fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
     match request.method.as_str() {
         "chunk.split" => dispatch_chunk(request),
@@ -380,6 +722,10 @@ fn dispatch(request: &Request) -> Result<Value, (&'static str, String)> {
         "runtime.supervise" => dispatch_runtime_supervise(request.params.clone()),
         "runtime.watchdog_scan" => dispatch_runtime_watchdog(request.params.clone()),
         "runtime.status" => dispatch_runtime_status(request.params.clone()),
+        "plugin.validate" => dispatch_plugin_validate(request.params.clone()),
+        "plugin.invoke" => dispatch_plugin_invoke(request.params.clone()),
+        "plugin.supervise" => dispatch_plugin_supervise(request.params.clone()),
+        "plugin.audit" => dispatch_plugin_audit(request.params.clone()),
         "asr.status" => dispatch_asr_status(request.params.clone()),
         "health" => Ok(json!({ "status": "ok" })),
         "version" => Ok(json!({
@@ -446,6 +792,10 @@ fn main() {
             "runtime.supervise".to_string(),
             "runtime.watchdog_scan".to_string(),
             "runtime.status".to_string(),
+            "plugin.validate".to_string(),
+            "plugin.invoke".to_string(),
+            "plugin.supervise".to_string(),
+            "plugin.audit".to_string(),
             "retrieval.search".to_string(),
             "retrieval.ensure".to_string(),
             "asr.transcribe".to_string(),
@@ -499,6 +849,9 @@ fn main() {
                     {
                         pending += 1;
                         dispatch_retrieval(&runtime, &request, &result_tx);
+                    } else if request.method == "plugin.invoke" {
+                        pending += 1;
+                        dispatch_plugin_thread(&request, &result_tx);
                     } else if request.method == "asr.transcribe" {
                         pending += 1;
                         dispatch_asr_thread(&request, &result_tx);

@@ -288,6 +288,72 @@ pub struct RuntimeStatusResponse {
     pub elapsed_ms: f64,
 }
 
+/// `plugin.validate` 入参（manifest JSON 原样透传，字段兼容主仓 plugin.json）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginValidateRequest {
+    pub manifest_json: String,
+}
+
+/// `plugin.validate` 出参（只回状态与错误码，不回正文）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginValidateResponse {
+    pub plugin_id: String,
+    pub valid: bool,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub entry_kind: String,
+}
+
+/// `plugin.invoke` 入参（能力与 payload；payload 仅在沙箱内使用，不审计正文）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginInvokeRequest {
+    pub plugin_id: String,
+    pub capability: String,
+    #[serde(default)]
+    pub payload: serde_json::Value,
+}
+
+/// `plugin.invoke` 出参（结果信封与审计计数）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginInvokeResponse {
+    pub plugin_id: String,
+    pub result: serde_json::Value,
+    pub elapsed_ms: f64,
+}
+
+/// `plugin.supervise` 入参（动作：status/start/stop/restart）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSuperviseRequest {
+    pub plugin_id: String,
+    pub action: String,
+}
+
+/// `plugin.supervise` 出参（只报状态与重启计数）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSuperviseResponse {
+    pub plugin_id: String,
+    pub action: String,
+    pub state: String,
+    pub alive: bool,
+    pub restarts: usize,
+    #[serde(default)]
+    pub pid: Option<u32>,
+}
+
+/// `plugin.audit` 入参（按插件读取审计环）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginAuditRequest {
+    pub plugin_id: String,
+}
+
+/// `plugin.audit` 出参。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginAuditResponse {
+    pub records: Vec<serde_json::Value>,
+}
 /// 错误响应。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorResponse {
