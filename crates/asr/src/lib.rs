@@ -1,6 +1,7 @@
 //! OpenFic 本地 ASR 外壳（Phase 3）：sherpa-onnx SenseVoice，与主仓 Python worker 逐段等价。
 //!
 //! 复刻规则（主仓 app/asr/worker.py）：
+//!
 //! - VAD 参数 min_silence=0.4 / min_speech=0.1 / max_speech=25，sample_rate=16000，num_threads=2；
 //! - 按 512 采样直喂 VAD，每帧后 drain；首段回补 segment.start 前 3200 采样（还原冷启动迟检）；
 //! - 每段离线识别后 strip，空段丢弃，最终以空格拼接。
