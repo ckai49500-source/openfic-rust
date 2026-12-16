@@ -146,7 +146,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 ### 3.6 Phase 4：后台运行时
 - 交付物：Rust 监督器 + worker（队列、重试、退避、崩溃隔离、资源配额），替换 ZMQ 编排层；任务定义与业务逻辑仍在 Python。
 - 验收：任务不丢不重（幂等键）；崩溃自愈；内存峰值下降。
-- **状态：🔄 已立项（2026-12-16，分支 `phase/4-runtime`，详见 docs/phase4-runtime-charter.md）**：首期只做监督外壳 + 通知通道替换 + 看门狗观测，DB 仍为真源、业务 handler 仍在 Python、ZMQ 保留可回滚。
+- **状态：🔄 首期实现与本地验收完成（分支 `phase/4-runtime`，双 CI 全绿为封口条件，详见 docs/phase4-runtime-charter.md）**：首期只做监督外壳 + 通知通道替换 + 看门狗观测，DB 仍为真源、业务 handler 仍在 Python、ZMQ 保留可回滚；内存峰值下降未证，首期完成不等同 M4。
 
 ### 3.7 Phase 5：插件沙箱
 见 §8.4。**【待确认】** WASM 运行时选型与分发体积预算。
@@ -232,7 +232,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
 | M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md） |
 | M3 | ASR 结果等价，独立启停可用 | ✅ 已达成（最终提交 7065231 双 CI 全绿 run 49532045738，详见 `docs/phase3-asr-review.md`） |
-| M4 | 后台任务不丢不重，崩溃自愈 | ⬜ |
+| M4 | 后台任务不丢不重，崩溃自愈 | ⬜（首期收口中；内存峰值下降未证，首期完成不等同 M4） |
 | M5 | 插件沙箱能力/配额/审计生效，Python 插件零改动可用 | ⬜ |
 
 ---

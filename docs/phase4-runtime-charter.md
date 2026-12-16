@@ -28,8 +28,8 @@
 
 - 任务不丢不重：重复通知/丢通知注入下，DB 中每个 job 恰好成功 claim 一次（`attempt_count` 与状态机可核对）；shadow 差异为 0。
 - 崩溃自愈：sidecar/worker 被杀后可被监督器重启并继续消费 pending（scan 兜底验证）。
-- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，不等同 M4 达成）。首期实测基线（2026-12-16，debug sidecar）：sidecar_pid= 8056 working_set_mb= 10.01；连通性：watchdog_scan= {'concurrency_limited': True, 'elapsed_ms': 0.0026, 'expired_job_ids': ['a'], 'running': 2}。
-- 双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）且首期验收通过后，方可标记 M4。
+- 内存峰值：同任务集下 Rust 外壳内存峰值下降（路线图 §3.6 原文口径；首期仅做基线测量，**内存峰值下降未证，首期完成不等同 M4 达成**）。同口径基线（2026-12-16，1000 notify + 200 watchdog）：Rust 独立进程 PeakWorkingSet 10.34 MiB（base 10.0，notifications=1000）；Python 同进程纯队列增量约 0.21 MiB（两者口径不同，不可直接相减宣称下降）。
+- 双 CI：首期实现与本地验收完成后，以本分支该提交的双 CI 全绿（windows fmt/clippy/test/audit + linux build/test）为封口条件；M4 仍需内存峰值下降实证，方可标记。
 
 ## 风险与待确认
 
