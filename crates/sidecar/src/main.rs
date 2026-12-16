@@ -16,9 +16,9 @@ use openfic_ipc::{
     read_frame, write_frame, AsrStatusRequest, AsrStatusResponse, AsrTranscribeRequest,
     AsrTranscribeResponse, ChunkSplitRequest, ChunkSplitResponse, ErrorResponse, Hello, Ready,
     Request, RetrievalEnsureRequest, RetrievalHit, RetrievalSearchRequest, RetrievalSearchResponse,
-    RuntimeEventRequest, RuntimeEventResponse, RuntimeNotifyRequest,
-    RuntimeNotifyResponse, RuntimeStatusRequest, RuntimeStatusResponse, RuntimeSuperviseRequest,
-    RuntimeSuperviseResponse, RuntimeWatchdogRequest, RuntimeWatchdogResponse, PROTOCOL_VERSION,
+    RuntimeEventRequest, RuntimeEventResponse, RuntimeNotifyRequest, RuntimeNotifyResponse,
+    RuntimeStatusRequest, RuntimeStatusResponse, RuntimeSuperviseRequest, RuntimeSuperviseResponse,
+    RuntimeWatchdogRequest, RuntimeWatchdogResponse, PROTOCOL_VERSION,
 };
 use openfic_retrieval::{SearchMode, SearchRequest};
 use serde_json::{json, Value};
