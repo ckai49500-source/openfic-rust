@@ -8,11 +8,11 @@
 | 环节 | 现实现 | 关键语义 |
 |---|---|---|
 | 持久化真源 | SQLite `background_jobs` / `background_job_items` / `background_job_events`（SQLModel） | 任务先落库（pending），再经 post-commit 通知 worker；通知丢失可由 scan 兜底（`list_pending_jobs` + `next_run_at`） |
-| 通知通道 | `ZmqBackgroundTransport`：PUSH/PULL（job）+ PUB/SUB（event），inproc 端点 | 只传 `{job_id}` / 事件 JSON，不承载任务体；`commit_and_notify` 保证先提交后通知，`rollback_and_discard` 丢弃未提交事件 |
+| 通知通道 | `ZmqBackgroundTransport`：PUSH/PULL（job）+ PUB/SUB（event）；`settings.py` 默认 `inproc://background-jobs` / `inproc://background-events` | 只传 `{job_id}` / 事件 JSON，不承载任务体；`commit_and_notify` 保证先提交后通知，`rollback_and_discard` 丢弃未提交事件；同进程同 Context，故无跨进程投递 |
 | 监督器 | `BackgroundSupervisor`（进程内 asyncio）：启停 transport/workers/watchdog/event bridge，启动时先 `_recover_stale_jobs` | 仅同进程托管，无独立进程监督、无重启计数/退避上限；worker 异常只打日志继续循环 |
-| Worker | `BackgroundWorker.run`：receive(500ms) → `_run_job`；无通知时 `_run_pending_once(limit=5)` 扫表 | `claim_job` 原子 UPDATE（pending→running、attempt+1、lease）防重复执行；heartbeat 线程续租；timeout 用 `asyncio.wait_for` |
-| 重试/恢复 | `attempt_count/max_attempts/next_run_at` + watchdog 按 `lease_expires_at` 回收过期 running；事件序号 `event_sequence` 保序 | 重试退避策略分散在 service/needs 复核；无统一退避表与最大重试熔断外的配额 |
-| 配额 | 仅 `background_worker_concurrency`（默认 1）+ 每 job `timeout_seconds`；queue 字段（llm/default）仅分类，无独立并发/内存配额 | 无 CPU/内存/并发上限的强制拦截；长任务靠 lease+timeout 间接约束 |
+| Worker | `BackgroundWorker.run`：receive(500ms) → `_run_job`；无通知时 `_run_pending_once(limit=5)` 扫表 | `claim_job` 原子 UPDATE（pending→running、attempt+1、lease）防重复执行；heartbeat 为同进程 `asyncio.Task` 续租（非线程）；timeout 用 `asyncio.wait_for` |
+| 重试/恢复 | `attempt_count/max_attempts/next_run_at` + watchdog 按 `lease_expires_at`（默认 stale 600s）回收；事件序号 `event_sequence` 保序 | `schedule_retry` 与 `recover_stale_job` 均立即置 `next_run_at=now` 回 pending（无退避延迟），用尽 `max_attempts` 后走 timeout 终态；`mark_failed` 直接终态不自动重试 |
+| 配额 | 仅 `background_worker_concurrency`（默认 1）、scan 5s、stale 600s + 每 job `timeout_seconds`；queue 字段（llm/default）仅分类，无独立并发/内存配额 | 无 CPU/内存上限强制拦截；长任务靠 lease+timeout 间接约束 |
 | 事件桥 | PUB → supervisor `_run_event_bridge` → SocketIO emit（按 project room） | 事件先写 DB 再发布（`BackgroundEventPublisher` queue-until-commit），顺序与可靠性优于通知通道 |
 | 任务类型 | session_title / chapter_summary / long_term_summary / summary_batch / retrieval_chapter_index_batch / chapter_export / chapter_completion | 业务 handler 仍在 Python（registry/dispatcher）；Rust 首期不应接管 handler 实现 |
 
@@ -21,7 +21,7 @@
 | 子项 | 交付物 | 验收要点 | 不做 |
 |---|---|---|---|
 | P4-1 监督器外壳 | Rust sidecar 新增 `runtime.supervise` / `runtime.status` 协议：进程拉起/存活/优雅停机、事件透传（job 通知与事件 JSON 原样转发，不解析业务） | 握手、启停、超时与崩溃可被桥接识别；off 时零行为变化 | 不接管 DB claim/lease（Python 仍是真源） |
-| P4-2 通知通道替换 | Python `BackgroundTransport` 增加 Rust stdio 适配（与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME=off\|shadow\|on``）；DB 仍是真源、scan 兜底不变 | shadow 下通知条数/时序与 ZMQ 一致；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
+| P4-2 通知通道替换 | Python `BackgroundTransport` 增加 Rust stdio 适配（与现有 ZMQ 并存，开关 `OPENFIC_RUST_RUNTIME`（off/shadow/on））；DB 仍是真源、scan 兜底不变 | shadow 下通知条数/时序与 ZMQ 一致；on 模式丢通知不丢任务（scan 补齐） | 不删 ZMQ（回滚开关保留 ≥1 发布周期） |
 | P4-3 看门狗与配额雏形 | Rust 侧 lease 过期扫描与并发上限（`concurrency` + 每 job timeout 透传）仅做观测/限流计数，不写 DB 状态机 | 过期任务可被检出；限流可计数；异常只回错误帧不杀 sidecar | 不实现退避重试策略（仍由 Python service 执行） |
 
 ## 退出条件（M4）
@@ -36,6 +36,6 @@
 | # | 事项 | 阻塞级别 |
 |---|---|---|
 | 1 | Windows 命名管道/stdio 子进程监督细节（句柄回收、僵尸进程清理）需实测 | 首期实测，失败则降级为纯 stdio 桥接 |
-| 2 | 退避表与最大重试策略归属：建议仍在 Python，Rust 只透传 `next_run_at` | 立项已定，P4-3 复核 |
+| 2 | 现状无退避（立即重排）；退避表归属建议仍在 Python，Rust 只透传 `next_run_at`，首期不新增退避 | 立项已定，P4-3 复核 |
 | 3 | 内存峰值基线口径（是否含 worker 子进程） | 验收前定版 |
 | 4 | 主仓未提交变更较多，编排接口以审计时点快照为准，后续需 re-audit | 非阻塞 |
