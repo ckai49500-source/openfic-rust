@@ -5,6 +5,10 @@ use openfic_sandbox::{
     SandboxError, WasmSandbox,
 };
 use serde_json::json;
+use std::sync::Mutex;
+
+// wasm 测试共享进程级 OPENFIC_WASM_WORKER 环境变量，必须串行（防竞态）。
+static WASM_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn spec_with(kind: EntryKind, limits: ResourceLimits) -> ManifestSpec {
     let entry = match kind {
@@ -133,6 +137,7 @@ fn set_worker_env() {
 }
 #[test]
 fn wasm_fuel_exhaustion_and_capability_denied() {
+    let _guard = WASM_ENV_LOCK.lock().unwrap();
     set_worker_env();
     // 模块：(func (export "run") (param i32) (result i32) (loop br_if 0 (i32.const 1))) -- 以 wat 字节在测试内编译。
     let wat = r#"(module (func (export "run") (param i32) (result i32) (local $acc i32) (local $n i32) (local.set $n (local.get 0)) (block $done (loop $l (br_if $done (i32.eqz (local.get $n))) (local.set $acc (i32.add (local.get $acc) (i32.const 1))) (local.set $n (i32.sub (local.get $n) (i32.const 1))) (br $l))) (local.get $acc)))"#;
@@ -163,6 +168,7 @@ fn wasm_fuel_exhaustion_and_capability_denied() {
 
 #[test]
 fn wasm_echo_ok_with_enough_fuel() {
+    let _guard = WASM_ENV_LOCK.lock().unwrap();
     set_worker_env();
     let wat = r#"(module (func (export "run") (param i32) (result i32) local.get 0))"#;
     let bytes = wat::parse_str(wat).expect("wat");
@@ -183,6 +189,32 @@ fn wasm_echo_ok_with_enough_fuel() {
 }
 
 #[test]
+fn wasm_worker_missing_reports_deploy_error() {
+    let _guard = WASM_ENV_LOCK.lock().unwrap();
+    std::env::set_var(
+        "OPENFIC_WASM_WORKER",
+        "openfic-wasm-worker-does-not-exist-openfic",
+    );
+    let wat = r#"(module (func (export "run") (param i32) (result i32) local.get 0))"#;
+    let bytes = wat::parse_str(wat).expect("wat");
+    let dir = std::env::temp_dir().join("openfic-p5-wasm-missing");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("plugin.wasm"), &bytes).expect("write wasm");
+    let limits = ResourceLimits {
+        timeout_seconds: 10,
+        memory_bytes: 64 * 1024 * 1024,
+        fuel: 10_000_000,
+        max_concurrent: 4,
+    };
+    let s = spec_with(EntryKind::Wasm, limits);
+    let mut sb = WasmSandbox::new(s, dir.clone()).expect("new wasm");
+    let err = sb.invoke("storage", json!({"value": 1})).unwrap_err();
+    assert_eq!(err.code(), "wasm_worker_missing", "err={err}");
+    let _ = std::fs::remove_dir_all(&dir);
+    set_worker_env();
+}
+
+#[test]
 fn unknown_capability_and_escape_rejected() {
     let mut s = spec_with(EntryKind::Python, ResourceLimits::default());
     s.capabilities = vec!["evil.cap".to_string()];
@@ -199,6 +231,7 @@ fn unknown_capability_and_escape_rejected() {
 }
 #[test]
 fn wasm_memory_limit_terminated() {
+    let _guard = WASM_ENV_LOCK.lock().unwrap();
     set_worker_env();
     // 模块声明 1 页内存并在 run 中增长到 8 页；上限设 70000 字节（<9 页）必在增长时被 limiter 终止。
     let wat = r#"(module (memory (export "mem") 1 20) (func (export "run") (param i32) (result i32) (memory.grow (i32.const 8)) drop (i32.const 7)))"#;
@@ -223,6 +256,7 @@ fn wasm_memory_limit_terminated() {
 }
 #[test]
 fn wasm_two_invokes_same_instance() {
+    let _guard = WASM_ENV_LOCK.lock().unwrap();
     set_worker_env();
     let wat = r#"(module (func (export "run") (param i32) (result i32) local.get 0))"#;
     let bytes = wat::parse_str(wat).expect("wat");

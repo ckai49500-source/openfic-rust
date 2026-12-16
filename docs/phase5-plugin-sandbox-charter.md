@@ -14,7 +14,7 @@
 | 文件边界 | 公开资源根 + 插件私有目录之外一律拒绝；路径规范化后必须仍在允许根内，逃逸记 `path_escape_denied` 审计 |
 | 网络边界 | 声明 `network` 能力且主机在 `network_hosts` allowlist 内才允许外联意图；未声明一律拒绝（记 `network_denied`）。子进程本身不做系统级断网，隔离靠协议前拦截 + 进程边界 |
 | 状态机 | `installed -> validated -> enabled(running) -> disabled`；崩溃 `crashed` 自动禁用并退避（计数落审计）；越权/超配额重复触发转 `quarantined` 需人工解除语义由 host 侧保留，Rust 只回报状态与原因 |
-| 审计 | 每次 validate/invoke/supervise 记录：plugin_id、能力、耗时、结果码、配额消耗计数；只保留计数与哈希，不记 payload 正文与密钥 |
+| 审计 | 每次 validate/invoke/supervise 记录：plugin_id、能力、耗时、结果码、配额消耗计数；只保留计数与哈希，不记 payload 正文与密钥。**审计契约（落实 C-2）**：字段=`AuditRecord{plugin_id, action, capability, result(错误码), elapsed_ms, quota_used(=invoke 时 in_flight)}`；环容量=**200 条/插件 runtime，超出从头丢弃（drain），仅内存环不落盘**；读取=`plugin.audit` 返回该 runtime 当前环快照。局限：无时间戳、跨重启不持久；「可追溯」=单进程生命周期内可还原最近 200 次操作的插件/能力/结果码，不等于全量审计日志 |
 | 回滚 | `OPENFIC_RUST_PLUGIN_SANDBOX=off\|shadow\|on`；off 时只走现有 Python host，行为零变化；旧 manifest 无新字段仍可 validate |
 
 ## 首期交付拆分
@@ -40,7 +40,13 @@
 | 1 | wasmtime 依赖体积与 CI 编译时间（Windows+Linux 双 job） | 中：以 CI 实测为准，必要时只在 sidecar 启用 |
 | 2 | process 配额必须强制执行：超时 kill、`max_concurrent` 超限拒绝、内存轮询 WorkingSet 超上限 kill（Windows Job Object 为升级项）；文件/网络仅协议层拦截，无 OS 级强制隔离，不得宣称系统级隔离 | 高 |
 | 3 | 主仓未提交变更多，manifest 以审计时点快照为准 | 低 |
-- WASM 隔离依赖随 sidecar 一并部署 `openfic-wasm-worker`：`resolve_wasm_worker` 优先环境变量，其次当前 exe 同目录，找不到即回 `io` 错误；发布包须同目录包含该二进制，否则 wasm 插件全部不可用。
+- WASM 隔离依赖随 sidecar 一并部署 `openfic-wasm-worker`：`resolve_wasm_worker` 优先环境变量，其次当前 exe 同目录；spawn 失败回专用错误码 `wasm_worker_missing`（含部署提示），不再回 `io`/`internal_error`。
+
+## 体积预算与发布清单（拟定，待项目方确认）
+
+- **体积预算（拟定）**：sidecar release ≤ **300 MiB**（实测 226.2 MiB，预留 wasmtime 后续安全升级余量；超限须在复核记录中说明拆分方案，如 ASR/检索按需裁剪）。wasm-worker 实测 9.5 MiB，一并计入发布包体积。
+- **发布包强制清单**：`openfic-sidecar(.exe)` + `openfic-wasm-worker(.exe)` **同目录**（缺 worker 时全部 wasm 插件不可用，仅回 `wasm_worker_missing`）；可选环境变量 `OPENFIC_WASM_WORKER` 指向 worker 绝对路径。
+- 签名链路仍待确认，不在本预算内。
 
 ## 复核记录（2026-12-16，本地实测 + 双 CI 全绿封口）
 

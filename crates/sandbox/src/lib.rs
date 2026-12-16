@@ -111,6 +111,8 @@ pub enum SandboxError {
     InvalidState(String),
     #[error("io: {0}")]
     Io(String),
+    #[error("wasm worker missing: {0}")]
+    WasmWorkerMissing(String),
 }
 
 impl SandboxError {
@@ -127,6 +129,7 @@ impl SandboxError {
             SandboxError::Crashed(_) => "crashed",
             SandboxError::InvalidState(_) => "invalid_state",
             SandboxError::Io(_) => "internal_error",
+            SandboxError::WasmWorkerMissing(_) => "wasm_worker_missing",
         }
     }
 }
@@ -978,7 +981,7 @@ impl WasmSandbox {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| SandboxError::Io(format!("spawn wasm worker {worker}: {e}")))?;
+            .map_err(|e| SandboxError::WasmWorkerMissing(format!("spawn wasm worker {worker} failed (deploy openfic-wasm-worker next to sidecar or set OPENFIC_WASM_WORKER): {e}")))?;
         let pid = child.id();
         {
             let mut stdin = child
