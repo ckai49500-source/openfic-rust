@@ -42,7 +42,7 @@
 | 3 | 主仓未提交变更多，manifest 以审计时点快照为准 | 低 |
 - WASM 隔离依赖随 sidecar 一并部署 `openfic-wasm-worker`：`resolve_wasm_worker` 优先环境变量，其次当前 exe 同目录，找不到即回 `io` 错误；发布包须同目录包含该二进制，否则 wasm 插件全部不可用。
 
-## 复核记录（2026-12-16，本地实测；M5 待双 CI 全绿后由路线图封口）
+## 复核记录（2026-12-16，本地实测 + 双 CI 全绿封口）
 
 | 项 | 证据 |
 |---|---|
@@ -55,3 +55,4 @@
 | Rust 测试 | `openfic-sandbox` 单测 4 + `sandbox_exec` 8、`openfic-ipc` 3、`openfic-sidecar` 协议 16 全过；`cargo fmt --check` 通过。注：wasmtime 36 升级后 fuel 错误链形状变化（顶层仅 backtrace 上下文），已改按错误链匹配 `Trap::OutOfFuel` 与 limiter bail 文本 |
 | Python 桥接 | `test_plugin_shadow.py` 8、`test_runtime_shadow.py` 12、`test_sidecar_supervisor.py` 1 全过 |
 | 分发体积（实测） | release：`openfic-sidecar.exe` 226.2 MiB、`openfic-wasm-worker.exe` 9.5 MiB（wasmtime 36 静态链入 worker 以隔离 trap 的 non-unwinding panic；sidecar 本体含检索/ASR 既有体积） |
+| 双 CI 封口 | run **49723577447**（`3cd5cb7`）completed/success：Windows 的 fmt/clippy/test/audit 与 Linux 的 build/test 全部实际执行且成功。期间修复：ASR 文档注释 doc_lazy_continuation（`d819d50`）、sandbox 四项 clippy 与 Linux 测试可移植性（`29b51f4`）、sherpa 预构建缓存残缺时清理重下载（`3cd5cb7`）；M5 已在路线图打勾 |
