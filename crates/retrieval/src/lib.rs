@@ -357,7 +357,7 @@ pub async fn ensure_table_and_indexes(
     let names = db.table_names().execute().await?;
     if !names.contains(&table_name.to_string()) {
         let schema = chunk_table_schema(dimensions, filterable_fields);
-        let empty_scannable = lancedb::arrow::arrow_array::RecordBatchIterator::new(
+        let empty_scannable = arrow_array::RecordBatchIterator::new(
             std::iter::once(Ok(RecordBatch::new_empty(schema.clone()))),
             schema.clone(),
         );
