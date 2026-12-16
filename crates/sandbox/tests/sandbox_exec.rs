@@ -38,7 +38,21 @@ fn spec_with(kind: EntryKind, limits: ResourceLimits) -> ManifestSpec {
 }
 
 fn python_exe() -> String {
-    std::env::var("OPENFIC_TEST_PYTHON").unwrap_or_else(|_| "python".to_string())
+    if let Ok(p) = std::env::var("OPENFIC_TEST_PYTHON") {
+        if !p.trim().is_empty() {
+            return p;
+        }
+    }
+    // ubuntu-latest 无 `python` 命令，PATH 回退优先 python3。
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return "python3".to_string();
+    }
+    "python".to_string()
 }
 
 fn process_spec(limits: ResourceLimits) -> ManifestSpec {
@@ -149,6 +163,7 @@ fn wasm_fuel_exhaustion_and_capability_denied() {
 
 #[test]
 fn wasm_echo_ok_with_enough_fuel() {
+    set_worker_env();
     let wat = r#"(module (func (export "run") (param i32) (result i32) local.get 0))"#;
     let bytes = wat::parse_str(wat).expect("wat");
     let dir = std::env::temp_dir().join("openfic-p5-wasm-echo");
@@ -184,6 +199,7 @@ fn unknown_capability_and_escape_rejected() {
 }
 #[test]
 fn wasm_memory_limit_terminated() {
+    set_worker_env();
     // 模块声明 1 页内存并在 run 中增长到 8 页；上限设 70000 字节（<9 页）必在增长时被 limiter 终止。
     let wat = r#"(module (memory (export "mem") 1 20) (func (export "run") (param i32) (result i32) (memory.grow (i32.const 8)) drop (i32.const 7)))"#;
     let bytes = wat::parse_str(wat).expect("wat");
@@ -207,6 +223,7 @@ fn wasm_memory_limit_terminated() {
 }
 #[test]
 fn wasm_two_invokes_same_instance() {
+    set_worker_env();
     let wat = r#"(module (func (export "run") (param i32) (result i32) local.get 0))"#;
     let bytes = wat::parse_str(wat).expect("wat");
     let dir = std::env::temp_dir().join("openfic-p5-wasm-twice");

@@ -131,20 +131,15 @@ impl SandboxError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntryKind {
     #[serde(rename = "python")]
+    #[default]
     Python,
     #[serde(rename = "process")]
     Process,
     #[serde(rename = "wasm")]
     Wasm,
-}
-
-impl Default for EntryKind {
-    fn default() -> Self {
-        Self::Python
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -608,17 +603,38 @@ fn process_working_set_mb(pid: u32) -> f64 {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn process_working_set_mb(pid: u32) -> f64 {
+    // Linux/macOS：读 /proc/<pid>/status 的 VmRSS（kB）；读不到回 0（不误杀）。
+    let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return 0.0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kb: f64 = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.0);
+            return kb / 1024.0;
+        }
+    }
+    0.0
+}
+
+#[cfg(not(any(windows, unix)))]
 fn process_working_set_mb(_pid: u32) -> f64 {
     0.0
 }
+
+type ReaderRx = Arc<Mutex<std::sync::mpsc::Receiver<Result<serde_json::Value, SandboxError>>>>;
 
 pub struct ProcessSandbox {
     runtime: Arc<Mutex<PluginRuntime>>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     reader: Option<std::thread::JoinHandle<()>>,
-    rx: Option<Arc<Mutex<std::sync::mpsc::Receiver<Result<serde_json::Value, SandboxError>>>>>,
+    rx: Option<ReaderRx>,
     base_dir: PathBuf,
 }
 
@@ -674,19 +690,18 @@ impl ProcessSandbox {
                 let mut stdout = child.stdout.take();
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.rx = Some(Arc::new(Mutex::new(rx)));
-                self.reader = Some(std::thread::spawn(move || loop {
-                    let Some(mut out) = stdout.as_mut() else {
-                        break;
-                    };
-                    match read_frame(&mut out) {
-                        Ok(v) => {
-                            if tx.send(Ok(v)).is_err() {
+                self.reader = Some(std::thread::spawn(move || {
+                    while let Some(mut out) = stdout.as_mut() {
+                        match read_frame(&mut out) {
+                            Ok(v) => {
+                                if tx.send(Ok(v)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Err(e));
                                 break;
                             }
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Err(e));
-                            break;
                         }
                     }
                 }));
@@ -1125,9 +1140,7 @@ fn encode_base64(bytes: &[u8]) -> String {
         ];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
         for i in 0..4 {
-            if i == 3 && chunk.len() < 3 {
-                out.push('=');
-            } else if i == 2 && chunk.len() < 2 {
+            if (i == 3 && chunk.len() < 3) || (i == 2 && chunk.len() < 2) {
                 out.push('=');
             } else {
                 out.push(ALPHABET[((n >> (18 - i * 6)) & 63) as usize] as char);
