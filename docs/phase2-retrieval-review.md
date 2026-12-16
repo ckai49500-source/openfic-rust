@@ -2,7 +2,7 @@
 
 > 范围：路线图 §3.4 Phase 2 — sidecar 接管 LanceDB 目录读写、向量+FTS 混合检索；嵌入/重排仍由 Python 提供（已决策），Rust 通过协议接收向量；验收按 §4「查询级一致 + 召回容忍」：Recall@10 ≥ 0.9、分数相对误差 ≤ 1%、边界一致、索引参数显式入契约。
 > 环境：Windows 10 x64、cargo/rustc 1.100.1、Python 参照环境 `.venv-p2ref`（Python 3.13.14 + lancedb 0.33.0 + pyarrow 24.0.0）；主仓 backend/.venv 的 uv trampoline 已失效，本轮未修改主仓。
-> Rust 侧锁定 lancedb 0.33.0 / Lance 9（与 Python 0.33.0 同格式线），Arrow 58.4.2。
+> Rust 侧原锁定 lancedb 0.33.0 / Lance 9；2026-12-16 方案 A′ 降为 lancedb 0.30.0 / Lance 7.0.0 以对齐 Python wheel 内嵌 lance 7.0.0（见「BM25 双读修复」），Arrow 58.4.2。
 > 基线口径（重要）：小语料部分为独立 venv-p2ref（lancedb 0.33.0）+ 脚本按主仓 ranking.py 重写；真实语料部分已补直调（见文末）。真实数据为桌面端验证项目 3 章（每章 3689 字、同一验证文本重复 3 次，sha16=c62d97a10b6b552f），非多章异质正文；嵌入用确定性 512 维 stub，只验收排序/RRF/过滤一致性，不验收语义召回。
 
 ## 复核总览
@@ -78,5 +78,15 @@
 | hybrid | Recall@5=1.0（6/6），Python/Rust top5 顺序完全一致；语义 Top1 命中主题 **6/6**；但分数违规共 14 处，全部为 `bm25_score` 子字段（q1–q6 分别 5/3/2/1/3/0 处），顶层 RRF 分在容差内 |
 | bm25-only | Recall@5=1.0（6/6，命中数 5/3/3/3/4/2，Python/Rust 相同集合）；但原始 `_score` 双读不一致（如 q1 首位 18.737 vs 16.412），q1、q3 的 lower-rank 顺序有互换（如 q1 Python 第3/4为 t1b/t5a，Rust 为 t5a/t1b） |
 | 脚本与产物 | `.tmp/bge_recall_check.py`、`.tmp/bge_embed.py`、`.tmp/bge_recall/bge-recall-summary.json`（仅计数/哈希/指标） |
-| 结论 | 真实嵌入下**语义召回 Recall@5 通过**（vector/hybrid 语义 Top1 均 6/6，双读 Recall@5=1.0）；同时暴露**残留差异：BM25 原始分在 Python lancedb 与 Rust lancedb 双读间不一致**，导致 hybrid 的 `bm25_score` 子字段超容差、bm25-only 偶发低名次互换（召回集合不变）。该项属 Phase 2 分数容差遗留缺口，需另立修复/口径（如统一 BM25 评分归一化或调整 hybrid 验收字段），不影响「排序主序一致」结论 |
+| 结论 | 真实嵌入下**语义召回 Recall@5 通过**（vector/hybrid 语义 Top1 均 6/6，双读 Recall@5=1.0）；当时暴露残留差异：BM25 原始分在 Python lancedb 与 Rust lancedb 双读间不一致，导致 hybrid 的 `bm25_score` 子字段超容差、bm25-only 偶发低名次互换（召回集合不变）。**该残留已于 2026-12-16 单独立项修复，见下节「BM25 双读修复」** |
+
+## BM25 双读修复（2026-12-16，方案 A′：引擎版本对齐）
+
+| 项 | 内容 |
+|---|---|
+| 根因定位（只读调查） | 非查询参数/索引/分词问题：两侧 `MatchQuery` 默认参数逐项一致、Python `fts_columns` 有无结果相同、单词查询（江湖/武林/琴声/驿站）分数逐位相同；差异仅在多词查询（如 `江湖夜雨`：Python 5.029 vs Rust 5.757，Rust 恰等于单词分之和 2.138+3.619）。二进制扫描 Python `_lancedb.pyd` 发现内嵌 **lance-7.0.0/lance-index-7.0.0**；Rust `Cargo.lock` 中 `lancedb 0.33.0` 硬依赖 **lance 9.0.0/lance-index 9.0.0**（crates.io 确认）。即双端引擎代际不同，多词 BM25 评分/聚合实现随版本变化 |
+| 修复 | Rust `lancedb` 0.33.0→**0.30.0**、`lance-index` 9.0.0→**7.0.0**（crates.io：lancedb 0.30.0 钉 lance/lance-index =7.0.0，与 Python 内嵌一致）；仅一处 API 适配（`RecordBatchIterator` 改用直接依赖 `arrow_array::`）。索引格式与双读互操作保持 |
+| 修复后实测 | 同一 18 章真实 bge 语料：vector/hybrid Recall@5=1.0、**分数违规 0**（原 hybrid 14 处 bm25_score 违规清零），top5 顺序 6/6 一致，语义 Top1 6/6；bm25-only 6 查询分数**逐位一致**、名次一致、违规 0（原 q1/q3 低名次互换消除） |
+| 回归与审计 | `openfic-retrieval`/`openfic-ipc`/`openfic-sidecar` 测试全过（sidecar 协议 16 项）；`cargo fmt --check` 通过；OSV 全量 617 包 0 条未忽略漏洞（仅既有 5 条 unmaintained 忽略项） |
+| 边界/失效条件 | 失效条件：主仓升级 Python `lancedb` 或任一侧 `lance` 版本变动，必须重跑本双读契约 |
 

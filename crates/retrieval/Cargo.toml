@@ -1,6 +1,6 @@
 [package]
 name = "openfic-retrieval"
-description = "OpenFic 检索内核（LanceDB 0.33/Lance 9 双读互操作，向量由 Python 提供）"
+description = "OpenFic 检索内核（LanceDB 0.30/Lance 7 与 Python lancedb 0.33.0 内嵌 lance 7.0.0 引擎对齐，向量由 Python 提供）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,8 +9,8 @@ rust-version = "1.91"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-lancedb = "=0.33.0"
-lance-index = "=9.0.0"
+lancedb = "=0.30.0"
+lance-index = "=7.0.0"
 arrow-array = ">=58.4.1, <59"
 arrow-schema = ">=58.4.1, <59"
 futures = "0.3"

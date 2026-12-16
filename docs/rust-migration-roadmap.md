@@ -136,7 +136,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 - 交付物：sidecar 接管 LanceDB 目录读写、向量 + FTS 混合检索、重排批处理；表结构与索引参数与主仓一致；查询构造/过滤/排序/校验/编解码 Rust 实现。
 - 嵌入/重排：**首期仍由 Python 提供向量**（已决策），Rust 通过协议接收向量。
 - 验收：索引双读互操作（Python 写→Rust 读，Rust 写→Python 读）；Top-K 重合度与分数容差达标（见 §4）；故障注入自动降级。
-- **【待确认】** 索引目录归属（Rust 独占 or 双读互操作）——当前按"双读互操作"执行。**状态：✅ 已完成（2026-12-15，提交 b53f513/6971429/89bfdf2，双 CI 全绿，详见 docs/phase2-retrieval-review.md）**：Python lancedb 0.33.0/Lance 9 与 Rust lancedb 0.33 双读互操作，Recall@K=1.0、容差违规 0、故障自动降级、P95 不劣于基线。
+- **【待确认】** 索引目录归属（Rust 独占 or 双读互操作）——当前按"双读互操作"执行。**状态：✅ 已完成（2026-12-15，提交 b53f513/6971429/89bfdf2，双 CI 全绿，详见 docs/phase2-retrieval-review.md）**：Python lancedb 0.33.0（内嵌 lance 7.0.0）与 Rust lancedb 0.30.0/lance-index 7.0.0 双读互操作（2026-12-16 方案 A′ 对齐引擎后 BM25 原始分/名次一致），Recall@K=1.0、容差违规 0、故障自动降级、P95 不劣于基线。
 
 ### 3.5 Phase 3：ASR 外壳
 - 交付物：Rust 进程封装 sherpa-onnx（模型下载/缓存、VAD、识别），协议暴露。
@@ -214,13 +214,14 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | 2026-12-16 | CI 增加 sherpa 预构建缓存清理步（缺静态库即清目录重下载） | rust-cache 还原不完整预构建目录致 Linux 链接失败（确定性复现） | 改为显式下载+sha256 校验后可退役 |
 | 2026-12-16 | Phase 5 先行于 M4 的豁免（仅此一次） | P5 与 P4 内存实证无依赖 | 已随 M4 达成关闭；不延续 |
 | 2026-12-16 | M4 验收口径修订：内存峰值由「下降」改为同口径观测记录（用户确认） | 同口径实测 Rust 进程树峰值 32.54 MiB 高于 Python 24.11 MiB，原目标不成立 | 若后续另立内存优化目标，经新决议恢复门禁 |
+| 2026-12-16 | Rust `lancedb` 0.33.0（lance 9）→ 0.30.0（lance 7），对齐 Python wheel 内嵌 lance 7.0.0 | 双端引擎代际不同导致 BM25 多词评分/名次双读不一致（方案 A′，用户确认） | 主仓升级 Python lancedb 或任一侧 lance 变动时必须重跑 BM25 双读契约 |
 
 **统一性能基线表**（横向比较只引用同口径行；数值源自各复核文档，本表不新测）：
 
 | 阶段 | 指标 | 口径（样本/是否同进程/计入项） | Rust | Python 基线 | 结论 |
 |---|---|---|---|---|---|
 | P1 分块 | P95 加速（5000/50017/200000 字符） | `bench.py`，Python 直调 vs PyO3 含桥接，15/30 次 | 1.18x/1.38x/1.27x | 1.0x | PyO3 达标；sidecar 后端 0.50x–0.52x 不达标仅隔离形态 |
-| P2 检索 | P95 延迟（ms）/ 真实嵌入 Recall@5 | 小语料直调（真实语料补跑见复核文档）；2026-12-16 真实嵌入补跑：bge-small-zh-v1.5 ONNX，合成异质 18 章 6 主题 | 7.01（P95） | 8.70（P95） | P95 不劣；真实嵌入 vector Recall@5=1.0/违规 0、语义 Top1 6/6；hybrid Recall@5=1.0 但 bm25_score 子字段双读有差（14 处）待另立项处理 |
+| P2 检索 | P95 延迟（ms）/ 真实嵌入 Recall@5 | 小语料直调（真实语料补跑见复核文档）；2026-12-16 真实嵌入补跑：bge-small-zh-v1.5 ONNX，合成异质 18 章 6 主题 | 7.01（P95） | 8.70（P95） | P95 不劣；真实嵌入 vector/hybrid/bm25 Recall@5=1.0、分数违规 0（lancedb 0.30/lance 7 对齐 Python 后 bm25_score 双读一致）、语义 Top1 6/6 |
 | P3 ASR | RTF 中位（zh/en） | 同进程交替配对 20 轮；Rust 含每次新建识别器/VAD | 0.272 / 0.219 | 0.278 / 0.220 | 噪声内不劣；跨版本对照（2.0.4 vs 1.13.8） |
 | P4 运行时 | 内存峰值（同口径进程树 PeakWorkingSet，同任务集 1000 notify+200 watchdog，3 轮交替中位） | 驱动 Python 进程 + 子进程（Rust 路径含 sidecar；Python 路径无子进程） | 32.54 MiB（driver ~24.0 + sidecar 8.53） | 24.11 MiB | Rust 高 8.43 MiB、未下降；M4 已按口径修订（内存峰值改观测项）达成 |
 | P5 沙箱 | 分发体积 | release 实测单机 | sidecar 226.2 MiB + worker 9.5 MiB | — | 预算已确认 ≤300 MiB 软上限（2026-12-16） |
@@ -254,7 +255,7 @@ P1 分块 → P2 检索内核 → P3 ASR 外壳 → P4 后台运行时 → P5 �
 | M1.3 | IPC/sidecar 可用，握手与降级验证通过 | ✅ 已达成 |
 | M1.4 | 影子模式零差异 | ✅ 已达成 |
 | M1.5 | Phase 1 验收通过，可进入 Phase 2 | ✅ 已达成（PyO3 后端性能门禁通过，见 `docs/phase1-acceptance-report.md` §6；回滚 tag `phase-1-chunking-v0.1.0` 已推送至 `b0c63ef` 并校验） |
-| M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md）。2026-12-16 真实嵌入补跑：vector/hybrid 语义 Top1 6/6、双读 Recall@5=1.0；残留：BM25 原始分双读不一致（hybrid `bm25_score` 子字段超容差、bm25-only 偶发低名次互换），另立项跟踪 |
+| M2 | 检索一致性达标 + 自动降级验证通过 | ✅ 已达成（提交 89bfdf2 双 CI 全绿；见 docs/phase2-retrieval-review.md）。2026-12-16 真实嵌入补跑：vector/hybrid 语义 Top1 6/6、Recall@5=1.0；同日方案 A′ 对齐引擎（Rust lancedb 0.30.0/lance 7.0.0），BM25 原始分与名次双读一致、hybrid 违规 0 |
 | M3 | ASR 结果等价，独立启停可用 | ✅ 已达成（最终提交 7065231 双 CI 全绿 run 49532045738，详见 `docs/phase3-asr-review.md`） |
 | M4 | 后台任务不丢不重，崩溃自愈 | ✅ 已达成（2026-12-16 口径修订：任务不丢不重 + 崩溃自愈 + 内存峰值同口径观测记录；实测 Rust 进程树峰值 32.54 MiB 高于 Python 24.11 MiB，不再要求「下降」，详见 phase4 charter） |
 | M5 | 插件沙箱能力/配额/审计生效，Python 插件零改动可用 | ✅ 已达成（代码提交 bdb13db 经 run 49744217042 双 CI 全绿；后续文档引用清理提交 1bc182b/1b8a419 不在该 run 验证范围内，见 phase5 charter §复核记录） |
